@@ -908,6 +908,11 @@ func _ready() -> void:
 			var landed_grounded := true
 			var s2_first_l := -1
 			var ungrounded_ticks: Array[String] = []
+			var s2_entry_pivot_ok := false
+			var peak_fwd_torso := -1e9
+			var max_backward_kick := 0.0
+			var v_dir := 1.0 if v_right else -1.0
+			var torso_off_map := {237: 63.0, 259: 63.0, 0: 0.0, 1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0, 6: 0.0, 7: 0.0}
 			for _tick in range(120):
 				var mask := 0
 				if not saw_target:
@@ -927,6 +932,21 @@ func _ready() -> void:
 					if not saw_s2_after:
 						saw_s2_after = true
 						s2_first_l = sim.ent.l
+						s2_entry_pivot_ok = sim._curr_pivot_blending and sim._prev_draw_px.distance_to(sim._curr_draw_px) > 10.0
+					for a_val in [0.0, 0.25, 0.5, 0.75, 1.0]:
+						sim._interp_alpha = a_val
+						var ip := sim.get_interpolated_pos()
+						var pi := sim.get_draw_pose_info()
+						var off_a := float(torso_off_map.get(int(pi["a"]), 0.0))
+						var off_b := float(torso_off_map.get(int(pi["b"]), 0.0))
+						var torso_x := ip.x + v_dir * lerpf(off_a, off_b, float(pi["w"]))
+						var fwd_torso := torso_x * v_dir
+						if fwd_torso > peak_fwd_torso:
+							peak_fwd_torso = fwd_torso
+						var kick := peak_fwd_torso - fwd_torso
+						if kick > max_backward_kick:
+							max_backward_kick = kick
+					sim._interp_alpha = 1.0
 					var err := absi(sim.ent.l - floor_y)
 					if err > max_floor_err:
 						max_floor_err = err
@@ -948,6 +968,10 @@ func _ready() -> void:
 			_check(
 				saw_s2_after and max_floor_err <= 4 and landed_grounded,
 				"%s landed cleanly on floor y=%d without upward teleport (first_l=%d, max_err=%d, grounded=%s, ungrounded=%s)" % [v_lbl, floor_y, s2_first_l, max_floor_err, str(landed_grounded), str(ungrounded_ticks)]
+			)
+			_check(
+				s2_entry_pivot_ok and max_backward_kick <= 5.0,
+				"%s keeps blended pivot locked with no backward kick (pivot_ok=%s, max_kick=%.2f px)" % [v_lbl, str(s2_entry_pivot_ok), max_backward_kick]
 			)
 			_check(
 				sim.performed_moves.has(v_mid) and sim.score >= 250,

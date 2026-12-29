@@ -225,6 +225,10 @@ var _curr_draw_px: Vector2 = Vector2.ZERO
 var _prev_body_px: Vector2 = Vector2.ZERO
 var _curr_body_px: Vector2 = Vector2.ZERO
 var _prev_c_z: bool = false
+var _prev_pivot_blending: bool = false
+var _curr_pivot_blending: bool = false
+var _prev_pivot_target_px: Vector2 = Vector2.ZERO
+var _curr_pivot_target_px: Vector2 = Vector2.ZERO
 var _prev_anim_j: int = 0
 var _curr_anim_j: int = 0
 var _prev_b_i: int = 0
@@ -314,6 +318,10 @@ func _sync_draw_cache() -> void:
 	_prev_body_px = bpx
 	_curr_body_px = bpx
 	_prev_c_z = ent.c_z
+	_prev_pivot_blending = false
+	_curr_pivot_blending = false
+	_prev_pivot_target_px = px
+	_curr_pivot_target_px = px
 	var pp := _compute_pose_pair()
 	_prev_pose_a = pp.x
 	_prev_pose_b = pp.y
@@ -608,7 +616,7 @@ func _process(delta: float) -> void:
 
 		if active_run:
 			_interp_alpha = clampf(_scaled_ms_accum / 30.0, 0.0, 1.0)
-			position = _prev_draw_px.lerp(_curr_draw_px, _interp_alpha)
+			position = get_interpolated_pos()
 	elif not idle_paused and visible and map_w > 0 and anim.c_i == 229:
 		_idle_ms_accum += minf(delta, 0.1) * 1000.0
 		if _idle_ms_accum > 150.0:
@@ -622,6 +630,12 @@ func _process(delta: float) -> void:
 
 
 func get_interpolated_pos() -> Vector2:
+	if _anim_stepped and _prev_pivot_blending and not _curr_pivot_blending:
+		var span := (256.0 - float(_prev_anim_j)) + float(_curr_anim_j)
+		var alpha_split := clampf((256.0 - float(_prev_anim_j)) / maxf(span, 1.0), 0.01, 0.99)
+		if _interp_alpha <= alpha_split:
+			return _prev_draw_px.lerp(_prev_pivot_target_px, _interp_alpha / alpha_split)
+		return _prev_pivot_target_px.lerp(_curr_draw_px, (_interp_alpha - alpha_split) / (1.0 - alpha_split))
 	return _prev_draw_px.lerp(_curr_draw_px, _interp_alpha)
 
 
@@ -639,6 +653,8 @@ func step_30ms(input_mask: int) -> void:
 	_prev_draw_px = _curr_draw_px
 	_prev_body_px = _curr_body_px
 	_prev_c_z = ent.c_z
+	_prev_pivot_blending = _curr_pivot_blending
+	_prev_pivot_target_px = _curr_pivot_target_px
 	_prev_anim_j = anim.j
 	_prev_b_i = anim.b_i
 	_prev_pose_a = _curr_pose_a
@@ -670,6 +686,8 @@ func step_30ms(input_mask: int) -> void:
 
 	_curr_draw_px = _compute_draw_px()
 	_curr_body_px = _compute_body_px()
+	_curr_pivot_blending = (anim.f != -1) and ((st_flags & 32) == 0) and (anim.c_z != anim.b_z)
+	_curr_pivot_target_px = _compute_raw_anchor_px()
 	_curr_anim_j = anim.j
 	_curr_b_i = anim.b_i
 	var pp := _compute_pose_pair()
@@ -679,11 +697,14 @@ func step_30ms(input_mask: int) -> void:
 	var clip_changed := (anim.c_i != prev_c_i)
 	_state_just_changed = state_changed or clip_changed
 	var draw_jump_px := _prev_draw_px.distance_to(_curr_draw_px)
-	var pivot_jumped := (ent.c_z != _prev_c_z) and (draw_jump_px > 14.0)
-	var snap_pos := _teleported_this_tick or pivot_jumped or (state_changed and draw_jump_px > 24.0)
+	var pivot_jumped := (ent.c_z != _prev_c_z) and (draw_jump_px > 14.0) and not _curr_pivot_blending
+	var snap_pos := _teleported_this_tick or pivot_jumped or (state_changed and draw_jump_px > 24.0 and not _curr_pivot_blending)
 	if snap_pos:
-		# Snap draw origin ONLY on true teleports (e.g. ex=29 ledge drop, ladder c_z pivot jump, floor clamp)
+		# Snap draw origin ONLY on true unblended teleports/pivots (e.g. ex=29 ledge drop, unblended ladder c_z flip, floor clamp)
 		_prev_draw_px = _curr_draw_px
+	elif _curr_pivot_blending and not _prev_pivot_blending:
+		# Exact w=0.0 origin for blended pivot transitions (e.g. S67/S69->S2, S2->S56) so position stays locked to pose blend w
+		_prev_draw_px = Vector2(float(anim.h) * 32.0 / 1024.0, float(anim.i) * 32.0 / 1024.0)
 	if _state_just_changed:
 		_anim_stepped = false
 	else:
@@ -715,6 +736,12 @@ func get_draw_pose_info() -> Dictionary:
 	if u < 256.0:
 		return {"a": _prev_pose_a, "b": _prev_pose_b, "w": clampf(u / 256.0, 0.0, 1.0), "stepped": true}
 	return {"a": _curr_pose_a, "b": _curr_pose_b, "w": clampf((u - 256.0) / 256.0, 0.0, 1.0), "stepped": true}
+
+
+func _compute_raw_anchor_px() -> Vector2:
+	var ox := ent.o + (ent.m if ent.c_z else 0)
+	var oy := ent.p + (ent.n if ent.c_z else 0)
+	return Vector2(float(ox) * 32.0 / 1024.0, float(oy) * 32.0 / 1024.0)
 
 
 func _compute_draw_px() -> Vector2:
