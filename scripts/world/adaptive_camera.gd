@@ -123,10 +123,11 @@ func _clamp_target(p: Vector2) -> Vector2:
 	else:
 		out.x = clampf(out.x, world_bounds.position.x + half_w, world_bounds.end.x - half_w)
 
-	if world_bounds.size.y <= half_h * 2.0:
-		out.y = world_bounds.position.y + world_bounds.size.y * 0.5
-	else:
-		out.y = clampf(out.y, world_bounds.position.y + half_h, world_bounds.end.y - half_h)
+	# Never clamp the top boundary (matches original GameEngine.java: bE = bE > maxCamY ? maxCamY : bE),
+	# so high rooftops (e.g. D05 y=0, D06 poles, D07..D11) and jumps into open sky stay freely framed.
+	var max_y := world_bounds.end.y - half_h
+	if out.y > max_y:
+		out.y = max_y
 
 	return out
 

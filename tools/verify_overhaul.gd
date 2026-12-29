@@ -978,6 +978,28 @@ func _ready() -> void:
 				"%s recorded MoveId %d and awarded >= 250 pts (score=%d, moves=%s)" % [v_lbl, v_mid, sim.score, str(sim.performed_moves)]
 			)
 
+		# 22. Camera top boundary is never locked across all 12 districts (matches GameEngine.java: bE > maxCamY ? maxCamY : bE)
+		var top_unlock_ok := true
+		var bottom_clamp_ok := true
+		for did_c in range(AssetDb.get_district_count()):
+			var dd_c := AssetDb.get_district(did_c)
+			var w_px := float(int(dd_c.get("width", 80)) * 32)
+			var h_px := float(int(dd_c.get("height", 17)) * 32)
+			cam_node.set_world_bounds(Vector2(w_px, h_px))
+			for zp in ["close", "normal", "wide"]:
+				cam_node.set_zoom_preset(zp)
+				var y0 := cam_node._clamp_target(Vector2(600.0, 0.0)).y
+				var yn := cam_node._clamp_target(Vector2(600.0, -120.0)).y
+				var yb := cam_node._clamp_target(Vector2(600.0, 99999.0)).y
+				if absf(y0 - 0.0) >= 0.01 or absf(yn - (-120.0)) >= 0.01:
+					top_unlock_ok = false
+					push_error("Top clamp still active D%02d (%s): y0=%.2f yn=%.2f" % [did_c, zp, y0, yn])
+				if yb >= h_px:
+					bottom_clamp_ok = false
+					push_error("Bottom clamp broken D%02d (%s): yb=%.2f h_px=%.2f" % [did_c, zp, yb, h_px])
+		cam_node.set_zoom_preset("normal")
+		_check(top_unlock_ok and bottom_clamp_ok, "All 12 districts allow unbounded upward camera travel while keeping bottom clamp")
+
 		main_inst.queue_free()
 
 	sim.queue_free()
