@@ -714,6 +714,9 @@ func _notification(what: int) -> void:
 			_menu.open_screen("main")
 		return
 	if _in_gameplay and _results.visible:
+		if _results.is_unlock_modal_visible():
+			_results.dismiss_unlock_modal()
+			return
 		_return_to_mission_select()
 		return
 	if _in_gameplay and not _dialogue.visible and not _results.visible:

@@ -230,7 +230,7 @@ func evaluate_goal_attempt(player_score: int, performed_moves: Dictionary) -> Di
 		Mode.CHALLENGE:
 			match district_id:
 				2:
-					if performed_moves.has(RunnerController.MoveId.WALL_JUMP):
+					if performed_moves.has(RunnerController.MoveId.WALL_JUMP) or performed_moves.has(RunnerController.MoveId.WALL_CLIMB):
 						return {"won": true, "title_id": 177, "hint_id": -1}
 					return {"won": false, "title_id": 176, "hint_id": 183}
 				3:
@@ -239,9 +239,12 @@ func evaluate_goal_attempt(player_score: int, performed_moves: Dictionary) -> Di
 					return {"won": false, "title_id": 176, "hint_id": 198}
 				5:
 					var ok5 := (
-						performed_moves.has(RunnerController.MoveId.MONKEY_VAULT)
+						performed_moves.has(RunnerController.MoveId.MONKEY_TO_FLIP)
 						and performed_moves.has(RunnerController.MoveId.SPIDER_VAULT)
-						and performed_moves.has(RunnerController.MoveId.MONKEY_TO_FLIP)
+						and (
+							performed_moves.has(RunnerController.MoveId.MONKEY_VAULT)
+							or performed_moves.has(RunnerController.MoveId.DASH_VAULT)
+						)
 					)
 					if ok5:
 						return {"won": true, "title_id": 177, "hint_id": -1}
@@ -249,7 +252,6 @@ func evaluate_goal_attempt(player_score: int, performed_moves: Dictionary) -> Di
 				6:
 					var ok6 := (
 						performed_moves.has(RunnerController.MoveId.POLE_JUMP)
-						and performed_moves.has(RunnerController.MoveId.POLE_SLIDE)
 						and performed_moves.has(RunnerController.MoveId.POLE_SPIN)
 					)
 					if ok6:
@@ -270,7 +272,9 @@ func _complete_mission(won: bool, title_id: int, hint_id: int) -> void:
 	var new_time_rec := false
 	var beat_rival := (mode == Mode.SPRINT and won and (rival_finished_ms < 0 or elapsed_ms <= rival_finished_ms))
 
+	var unlocked_district_id := -1
 	if won and not is_multiplayer and SaveManager != null:
+		var prev_done := SaveManager.get_completed_missions_count()
 		var base_idx := (district_id * 5 + mission_index) * 2
 		var prev_score_rec := SaveManager.get_record(base_idx)
 		var prev_time_rec := SaveManager.get_record(base_idx + 1)
@@ -285,6 +289,13 @@ func _complete_mission(won: bool, title_id: int, hint_id: int) -> void:
 			SaveManager.set_record(base_idx + 1, p_name, 1, -elapsed_ms)
 			new_time_rec = true
 		SaveManager.save()
+		var new_done := SaveManager.get_completed_missions_count()
+		if new_done > prev_done:
+			for d in range(AssetDb.districts_summary.size()):
+				var need := int(AssetDb.districts_summary[d].get("unlock_missions", 0))
+				if need > 0 and prev_done < need and new_done >= need:
+					unlocked_district_id = d
+					break
 
 	_pending_result = {
 		"won": won,
@@ -296,6 +307,7 @@ func _complete_mission(won: bool, title_id: int, hint_id: int) -> void:
 		"beat_rival": beat_rival,
 		"new_score_record": new_score_rec,
 		"new_time_record": new_time_rec,
+		"unlocked_district_id": unlocked_district_id,
 		"district_id": district_id,
 		"mission_index": mission_index,
 		"mode": mode,

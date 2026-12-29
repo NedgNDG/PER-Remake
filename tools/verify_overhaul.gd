@@ -765,6 +765,61 @@ func _ready() -> void:
 			"Flag Hunt (D0M3) running leaves CheckpointArrow.target_world_pos == null"
 		)
 
+		# 19. Regression tests: Trix Wall-Jump Challenge (D02M0), D05/D06 evaluators, & New District Unlock modal
+		main_inst._start_gameplay(2, 0, false)
+		await get_tree().process_frame
+		r_p.performed_moves.clear()
+		r_p.bC = 0
+		r_p._enter_state(20) # Wall Jump (col12 == -1!)
+		_check(
+			r_p.performed_moves.has(RunnerController.MoveId.WALL_JUMP) and (r_p.bC & 1) != 0,
+			"Entering S20 records MoveId.WALL_JUMP immediately (bC=%d, moves=%s)" % [r_p.bC, str(r_p.performed_moves)]
+		)
+		var d2_eval := mm_node.evaluate_goal_attempt(0, r_p.performed_moves)
+		_check(bool(d2_eval["won"]), "Trix D02M0 Wall-Jump Challenge passes after S20 (%s)" % str(d2_eval))
+
+		mm_node.configure(AssetDb.get_district(5), 0, r_p)
+		_check(
+			bool(mm_node.evaluate_goal_attempt(0, {RunnerController.MoveId.MONKEY_TO_FLIP: 1, RunnerController.MoveId.SPIDER_VAULT: 1, RunnerController.MoveId.DASH_VAULT: 1})["won"])
+			and bool(mm_node.evaluate_goal_attempt(0, {RunnerController.MoveId.MONKEY_TO_FLIP: 1, RunnerController.MoveId.SPIDER_VAULT: 1, RunnerController.MoveId.MONKEY_VAULT: 1})["won"]),
+			"D05 Challenge accepts both DASH_VAULT and MONKEY_VAULT combos"
+		)
+		mm_node.configure(AssetDb.get_district(6), 0, r_p)
+		_check(
+			bool(mm_node.evaluate_goal_attempt(0, {RunnerController.MoveId.POLE_JUMP: 1, RunnerController.MoveId.POLE_SPIN: 1})["won"]),
+			"D06 Challenge accepts POLE_JUMP + POLE_SPIN (exact GameEngine.java)"
+		)
+
+		# 19b. New District Unlock notification triggers once when crossing threshold (3 -> 4 unlocks District 1)
+		LocaleManager.set_locale("ru")
+		SaveManager.reset_defaults()
+		SaveManager.set_record((0 * 5 + 0) * 2, "Плеймэн", 1, 1000)
+		SaveManager.set_record((0 * 5 + 1) * 2, "Плеймэн", 1, 1000)
+		SaveManager.set_record((0 * 5 + 2) * 2, "Плеймэн", 1, 1000)
+		main_inst._start_gameplay(0, 3, false)
+		await get_tree().process_frame
+		mm_node._complete_mission(true, 177, -1)
+		await get_tree().process_frame
+		_check(
+			int(mm_node._pending_result.get("unlocked_district_id", -1)) == 1
+			and res_node.visible
+			and res_node.is_unlock_modal_visible()
+			and res_node._unlock_body.text.contains("Северный холм"),
+			"New District Unlock modal displays for District 1 ('%s')" % res_node._unlock_body.text
+		)
+		res_node.dismiss_unlock_modal()
+		_check(
+			not res_node.is_unlock_modal_visible() and (res_node.get_node("Center") as Control).visible,
+			"dismiss_unlock_modal() reveals standard MissionResultOverlay"
+		)
+		# Replay same mission (4 -> 4): must NOT spam unlock modal again
+		mm_node._complete_mission(true, 177, -1)
+		await get_tree().process_frame
+		_check(
+			int(mm_node._pending_result.get("unlocked_district_id", -1)) == -1 and not res_node.is_unlock_modal_visible(),
+			"Replaying already completed mission does NOT re-trigger unlock modal"
+		)
+
 		main_inst.queue_free()
 
 	sim.queue_free()

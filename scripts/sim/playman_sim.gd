@@ -23,7 +23,7 @@ const STATE_TO_MOVE_ID := {
 	24: 35, 25: 35, 131: 35, # Landing
 	119: 36, # Ladder climb
 	120: 37, # Ladder slide
-	20: 38, 121: 38, # Wall jump
+	20: 38, 38: 38, 39: 38, 121: 38, # Wall jump
 	31: 39, 33: 39, 36: 39, 37: 39, # Wall climb
 	116: 40, # Climb to edge
 	21: 41,  # Roll
@@ -1053,6 +1053,9 @@ func _enter_state(new_state: int) -> void:
 
 	state_id = new_state
 	state_timer = _p_ri(new_state)
+	if not is_bot and STATE_TO_MOVE_ID.has(state_id):
+		var entered_mid := int(STATE_TO_MOVE_ID[state_id])
+		performed_moves[entered_mid] = int(performed_moves.get(entered_mid, 0)) + 1
 	if (int(I[state_id * 14 + 8]) & 32768) != 0:
 		ent.w = ent.v
 
@@ -1076,8 +1079,6 @@ func _enter_state(new_state: int) -> void:
 			_cont_rate = maxi(0, new_sc_val)
 			_cont_state = state_id
 			_cont_accum_total = 0
-			var mid := int(STATE_TO_MOVE_ID.get(state_id, 33))
-			performed_moves[mid] = int(performed_moves.get(mid, 0)) + 1
 			_gain_flow(120)
 		elif new_sc_type == 4:
 			_gain_flow(60)
