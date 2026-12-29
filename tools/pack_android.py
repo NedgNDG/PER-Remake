@@ -13,6 +13,7 @@ import datetime
 import hashlib
 import os
 import struct
+import time
 import zipfile
 import zlib
 from pathlib import Path
@@ -377,8 +378,8 @@ def build_android_apk(
     log_cb: Callable[[str], None] = print,
 ) -> Path:
     out_apk.parent.mkdir(parents=True, exist_ok=True)
-    if out_apk.exists():
-        out_apk.unlink()
+    out_apk.parent.mkdir(parents=True, exist_ok=True)
+    tmp_apk = out_apk.with_name(out_apk.name + ".tmp")
 
     priv, cert = get_or_create_android_key(key_dir=key_dir, log_cb=log_cb)
 
@@ -416,7 +417,20 @@ def build_android_apk(
 
     log_cb("[android] Applying APK Signature Scheme v2...")
     signed_apk = sign_apk_v2(aligned_zip, priv, cert)
-    out_apk.write_bytes(signed_apk)
+    tmp_apk.write_bytes(signed_apk)
+    for attempt in range(16):
+        try:
+            os.replace(tmp_apk, out_apk)
+            break
+        except PermissionError:
+            if attempt + 1 >= 16:
+                try:
+                    if tmp_apk.exists():
+                        tmp_apk.unlink()
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.25)
 
     log_cb(f"[android] Built {out_apk} ({out_apk.stat().st_size:,} bytes)")
     return out_apk

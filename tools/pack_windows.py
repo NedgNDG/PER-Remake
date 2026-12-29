@@ -10,12 +10,39 @@ shell without requiring Godot Editor or any external tools.
 from __future__ import annotations
 
 import ctypes
+import errno
 import hashlib
 import lzma
+import os
+import shutil
 import struct
+import tempfile
+import time
 from ctypes import wintypes
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
+
+
+def _is_transient_lock(exc: BaseException) -> bool:
+    if isinstance(exc, PermissionError):
+        return True
+    if isinstance(exc, OSError):
+        return getattr(exc, "winerror", None) in (5, 32, 33) or exc.errno == errno.EACCES
+    return False
+
+
+def _retry_win_io(fn: Callable, retries: int = 16, delay: float = 0.25):
+    last_exc: Optional[BaseException] = None
+    for attempt in range(retries):
+        try:
+            return fn()
+        except OSError as exc:
+            if not _is_transient_lock(exc) or attempt + 1 >= retries:
+                raise
+            last_exc = exc
+            time.sleep(delay)
+    if last_exc is not None:
+        raise last_exc
 
 
 # ---------------------------------------------------------------------------
@@ -162,7 +189,13 @@ def patch_windows_exe_icon(exe_path: Path, ico_bytes: bytes, log_cb: Callable[[s
             grp.extend(struct.pack("<BBBBHHIH", b_w, b_h, b_cc, b_res, w_planes, w_bpp, dw_bytes, icon_id))
             icon_blobs.append((icon_id, blob))
 
-        handle = kernel32.BeginUpdateResourceW(str(exe_path), False)
+        handle = None
+        for attempt in range(8):
+            handle = kernel32.BeginUpdateResourceW(str(exe_path), False)
+            if handle:
+                break
+            if attempt + 1 < 8:
+                time.sleep(0.2)
         if not handle:
             log_cb("[win] Warning: BeginUpdateResourceW failed, keeping shell icon.")
             return False
@@ -181,7 +214,14 @@ def patch_windows_exe_icon(exe_path: Path, ico_bytes: bytes, log_cb: Callable[[s
             ok_all = False
         kernel32.UpdateResourceW(handle, make_int_res(RT_GROUP_ICON), make_int_res(1), LANG_NEUTRAL, gbuf, len(grp_bytes))
 
-        if not kernel32.EndUpdateResourceW(handle, False):
+        ended = False
+        for attempt in range(8):
+            if kernel32.EndUpdateResourceW(handle, False):
+                ended = True
+                break
+            if attempt + 1 < 8:
+                time.sleep(0.2)
+        if not ended:
             log_cb("[win] Warning: EndUpdateResourceW failed, keeping shell icon.")
             return False
         if ok_all:
@@ -201,23 +241,47 @@ def build_windows_exe(
     log_cb: Callable[[str], None] = print,
 ) -> Path:
     out_exe.parent.mkdir(parents=True, exist_ok=True)
-    if out_exe.exists():
-        out_exe.unlink()
+    tmp_dest = out_exe.with_name(out_exe.name + ".tmp")
 
-    log_cb("[win] Decompressing Godot Windows engine shell...")
-    exe_bytes = lzma.decompress(shell_exe_xz.read_bytes())
-    out_exe.write_bytes(exe_bytes)
+    # Stage as a non-.exe file inside a private temp directory so Explorer and
+    # Windows Defender do not scan-lock the half-written executable between
+    # icon patching and PCK overlay append.
+    with tempfile.TemporaryDirectory(prefix="playman_win_pack_") as tmp_dir:
+        stage_bin = Path(tmp_dir) / "playman_stage.bin"
 
-    if ico_bytes:
-        patch_windows_exe_icon(out_exe, ico_bytes, log_cb=log_cb)
+        log_cb("[win] Decompressing Godot Windows engine shell...")
+        exe_bytes = lzma.decompress(shell_exe_xz.read_bytes())
+        stage_bin.write_bytes(exe_bytes)
 
-    log_cb(f"[win] Merging {len(extra_files)} extracted assets into PCK v4...")
-    base_pck = lzma.decompress(shell_pck_xz.read_bytes())
-    merged_pck = merge_pck_v4(base_pck, extra_files)
+        if ico_bytes:
+            patch_windows_exe_icon(stage_bin, ico_bytes, log_cb=log_cb)
 
-    with out_exe.open("ab") as f:
-        f.write(merged_pck)
-        f.write(struct.pack("<Q4s", len(merged_pck), b"GDPC"))
+        log_cb(f"[win] Merging {len(extra_files)} extracted assets into PCK v4...")
+        base_pck = lzma.decompress(shell_pck_xz.read_bytes())
+        merged_pck = merge_pck_v4(base_pck, extra_files)
+
+        def _append_pck() -> None:
+            with stage_bin.open("ab") as f:
+                f.write(merged_pck)
+                f.write(struct.pack("<Q4s", len(merged_pck), b"GDPC"))
+
+        _retry_win_io(_append_pck)
+
+        try:
+            shutil.copy2(stage_bin, tmp_dest)
+            _retry_win_io(lambda: os.replace(tmp_dest, out_exe))
+        except OSError as exc:
+            try:
+                if tmp_dest.exists():
+                    tmp_dest.unlink()
+            except OSError:
+                pass
+            if _is_transient_lock(exc):
+                raise PermissionError(
+                    f"Cannot write {out_exe}: file is locked by another process "
+                    "(close the game if it is running and try again)."
+                ) from exc
+            raise
 
     log_cb(f"[win] Built {out_exe} ({out_exe.stat().st_size:,} bytes)")
     return out_exe

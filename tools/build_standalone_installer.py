@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -421,19 +422,29 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(f"\nSUCCESS: {final_exe} ({final_exe.stat().st_size / (1024 * 1024):.2f} MB)")
 
+    def _copy_with_retry(src: Path, dst: Path, retries: int = 12, delay: float = 0.4) -> None:
+        for attempt in range(retries):
+            try:
+                shutil.copy2(src, dst)
+                return
+            except PermissionError:
+                if attempt + 1 >= retries:
+                    raise
+                time.sleep(delay)
+
     if args.out is not None:
         out_path = args.out.resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(final_exe, out_path)
+        _copy_with_retry(final_exe, out_path)
         print(f"Copied to: {out_path}")
     elif not args.ci:
         if (REPO_ROOT / "Playman_Extreme_Running_240.jar").is_file():
             root_copy = REPO_ROOT / "PlaymanExtremeRunningRemake_Installer.exe"
-            shutil.copy2(final_exe, root_copy)
+            _copy_with_retry(final_exe, root_copy)
             print(f"Copied to: {root_copy}")
         backup_copy = REPO_ROOT / "backups" / "v1.0.0_remake" / "PlaymanExtremeRunningRemake_Installer_v1.0.0.exe"
         if backup_copy.parent.is_dir():
-            shutil.copy2(final_exe, backup_copy)
+            _copy_with_retry(final_exe, backup_copy)
             print(f"Copied to: {backup_copy}")
     return 0
 
