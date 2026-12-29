@@ -676,6 +676,76 @@ func _ready() -> void:
 		_check(save_ok and load_ok and SaveManager.get_completed_missions_count() == 4 and SaveManager.is_district_unlocked(1), "SaveManager atomic save/reload preserves 4 missions & unlocks District 1")
 		_check(int(SaveManager.get_setting("selected_character", 0)) == 1 and int(SaveManager.get_record(0).get("value", 0)) == 1500 and int(SaveManager.get_record(1).get("value", 0)) == -12340, "SaveManager reload preserves character, score & time records")
 
+		# 18. Regression tests: continuous wall/ladder scoring & warmup finish idle pose
+		var trick_log: Array[Dictionary] = []
+		var on_trick_cb := func(mid: int, pts: int, _fv: int) -> void:
+			trick_log.append({"mid": mid, "pts": pts})
+		sim.is_bot = false
+		sim.trick_performed.connect(on_trick_cb)
+		sim.setup_level(AssetDb.get_district(0), 0)
+		sim.reset_runner(10, 8, false)
+		sim.reset_score_and_flow()
+
+		# 18a. Wall climb (S33, col12==5): scores while ent.r < 0, NOT when ent.r >= 0
+		sim._enter_state(33)
+		sim.ent.r = -1000
+		var w_sc0 := sim.score
+		for _i in range(15):
+			sim._tick_continuous_score()
+		var w_gain_up := sim.score - w_sc0
+		var w_active := sim.get_active_continuous_score()
+		sim.ent.r = 500
+		var w_sc1 := sim.score
+		for _i in range(5):
+			sim._tick_continuous_score()
+		var w_gain_down := sim.score - w_sc1
+		trick_log.clear()
+		sim._enter_state(2) # leave S33 -> finalize popup
+		var w_popup_ok := (trick_log.size() == 1 and int(trick_log[0]["pts"]) == w_active and int(trick_log[0]["mid"]) == 39)
+		_check(w_gain_up >= 30 and w_active >= 30, "Wall climb S33 awards continuous score moving UP (gain=%d, active=%d)" % [w_gain_up, w_active])
+		_check(w_gain_down == 0, "Wall climb S33 does NOT award score when ent.r >= 0 (gain=%d)" % w_gain_down)
+		_check(w_popup_ok and sim.get_active_continuous_score() == 0, "Leaving S33 emits trick_performed popup (%s) & resets active score" % str(trick_log))
+
+		# 18b. Ladder climb (S119, col12==2): continuous score ticks upward & finalizes on exit
+		sim.reset_score_and_flow()
+		sim._enter_state(119)
+		var l_sc0 := sim.score
+		for _i in range(15):
+			sim._tick_continuous_score()
+		var l_gain := sim.score - l_sc0
+		var l_active := sim.get_active_continuous_score()
+		trick_log.clear()
+		sim._enter_state(2) # leave S119
+		var l_popup_ok := (trick_log.size() == 1 and int(trick_log[0]["pts"]) == l_active and int(trick_log[0]["mid"]) == 36)
+		_check(l_gain >= 30 and l_active >= 30, "Ladder climb S119 awards continuous score (gain=%d, active=%d)" % [l_gain, l_active])
+		_check(l_popup_ok and sim.get_active_continuous_score() == 0, "Leaving S119 emits trick_performed popup (%s) & resets active score" % str(trick_log))
+		sim.trick_performed.disconnect(on_trick_cb)
+
+		# 18c. Warmup 1 (D0M0) & Warmup 2 (D0M1) finish idle pose facing Spike (mentor)
+		for wcase in [[0, 2, 8, "Warmup 1 (D0M0)"], [1, 30, 10, "Warmup 2 (D0M1)"]]:
+			var wm_idx: int = wcase[0]
+			var w_gx: int = wcase[1]
+			var w_gy: int = wcase[2]
+			var w_lbl: String = wcase[3]
+			main_inst._start_gameplay(0, wm_idx, false)
+			await get_tree().process_frame
+			var wr := main_inst.get_node("WorldView/Runner") as PlaymanSim
+			if wr.collected_flags.size() > 0:
+				wr.collected_flags[0] = 1
+			wr.reset_runner(w_gx, w_gy, true)
+			wr._enter_state(2)
+			wr.ent.b_z = true # intentionally facing away right before crossing finish
+			wr.step_30ms(0)
+			await get_tree().process_frame
+			_check(
+				wr.goal_triggered
+				and not wr.active_run
+				and wr.anim.c_i == 229
+				and not wr.ent.b_z
+				and mm_node.phase == MissionManager.Phase.OUTRO_DIALOGUE,
+				"%s finish enters idle clip 228 facing Spike (goal=%s, run=%s, c_i=%d, bz=%s, phase=%d)" % [w_lbl, str(wr.goal_triggered), str(wr.active_run), wr.anim.c_i, str(wr.ent.b_z), mm_node.phase]
+			)
+
 		main_inst.queue_free()
 
 	sim.queue_free()

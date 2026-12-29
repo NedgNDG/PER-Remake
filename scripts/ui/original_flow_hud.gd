@@ -23,6 +23,7 @@ var collected_flags: PackedInt32Array = PackedInt32Array()
 var flow_value: int = 0
 var flow_shake: int = 0
 var floating_popups: Array[Dictionary] = []
+var active_cont_score: int = 0
 var show_debug_fps: bool = false
 var tour_hint_text: String = ""
 
@@ -56,6 +57,7 @@ func update_hud(
 
 func clear_popups() -> void:
 	floating_popups.clear()
+	active_cont_score = 0
 	queue_redraw()
 
 
@@ -206,6 +208,8 @@ func _draw() -> void:
 		var py := 80.0 - (age / 1800.0) * 54.0
 		if py > 24.0:
 			draw_sprite_number(str(p["text"]), Vector2(vp.x * 0.5, py), 17)
+	if active_cont_score > 0:
+		draw_sprite_number(str(active_cont_score), Vector2(vp.x * 0.5, 80.0), 17)
 
 	# --- BOTTOM-CENTER: Course preview hint ---
 	if not tour_hint_text.is_empty():

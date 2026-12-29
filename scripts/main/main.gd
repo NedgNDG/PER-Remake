@@ -680,6 +680,7 @@ func _process(_delta: float) -> void:
 		else:
 			_arrow.set_target(null, _cam)
 		_sky.set_context(_district_id, _level.map_height, _cam.get_screen_center_position())
+		_flow_hud.active_cont_score = _runner.get_active_continuous_score()
 		_flow_hud.update_hud(_runner.score, _mm.mode, _mm.elapsed_ms, _mm.time_limit_ms, _runner.collected_flags, _runner.flow_value, _runner.flow_shake)
 
 	if _capture_frames >= 0:
@@ -795,11 +796,16 @@ func _on_flags_updated(collected: PackedInt32Array, active_idx: int) -> void:
 
 
 func _on_goal_reached() -> void:
+	if _mm.mode in [MissionManager.Mode.WARMUP_1, MissionManager.Mode.WARMUP_2]:
+		_runner.active_run = false
+		if _runner.anim.c_i != 229:
+			_runner.set_idle_pose(1 if (_mentor.visible and _runner.position.x < _mentor.position.x) else 0)
 	_mm.on_goal_reached()
 
 
 func _on_mission_finished(result: Dictionary) -> void:
 	_runner.active_run = false
+	_flow_hud.active_cont_score = 0
 	if _rival_active:
 		_rival_runner.active_run = false
 	_touch.refresh_visibility(false, false)

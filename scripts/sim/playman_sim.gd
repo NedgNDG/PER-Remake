@@ -176,6 +176,7 @@ var tiles: PackedInt32Array = PackedInt32Array()
 var lowest_solid: PackedInt32Array = PackedInt32Array()
 var flags_list: Array = []
 var goal_tile: Variant = null
+var mentor_tile: Variant = null
 var mission_mode: int = 0
 var district_id: int = 0
 
@@ -206,6 +207,9 @@ var flow_shake: int = 0 # bA: -400..400
 var collected_flags: PackedInt32Array = PackedInt32Array()
 var goal_triggered: bool = false
 var performed_moves: Dictionary = {}
+var _cont_rate: int = 0 # StructF.d: base points per 30ms tick for continuous climb/slide states
+var _cont_state: int = -1 # StructF.e: state ID owning active continuous score
+var _cont_accum_total: int = 0 # Accumulated multiplied points for live HUD counter & exit popup
 
 # Input buffering (~100 ms per direction, pure edge-triggered like J2ME f_rz!)
 var _buf_up: float = 0.0
@@ -266,6 +270,7 @@ func setup_level(dist_data: Dictionary, miss_idx: int) -> void:
 	var m: Dictionary = missions[clampi(miss_idx, 0, maxi(0, missions.size() - 1))] if not missions.is_empty() else {}
 	mission_mode = int(m.get("mode", 0))
 	goal_tile = m.get("goal", null)
+	mentor_tile = m.get("bot_start", null)
 	flags_list = (m.get("flags", []) as Array).duplicate(true)
 	collected_flags.resize(flags_list.size())
 	collected_flags.fill(0)
@@ -385,6 +390,7 @@ func reset_runner(start_tx: int, start_ty: int, start_running: bool = true) -> v
 	_idle_ms_accum = 0.0
 	_clear_buffers()
 	goal_triggered = false
+	_reset_continuous_score()
 	active_run = start_running
 
 	if is_bot and bot_reader.bytes.size() >= 118:
@@ -455,7 +461,18 @@ func reset_score_and_flow() -> void:
 	flow_value = 0
 	flow_shake = 0
 	performed_moves.clear()
+	_reset_continuous_score()
 	flow_changed.emit(flow_value, 0)
+
+
+func get_active_continuous_score() -> int:
+	return _cont_accum_total if _cont_rate > 0 else 0
+
+
+func _reset_continuous_score() -> void:
+	_cont_rate = 0
+	_cont_state = -1
+	_cont_accum_total = 0
 
 
 func set_character(cid: int) -> void:
@@ -585,9 +602,13 @@ func _process(delta: float) -> void:
 			else:
 				mask = _build_input_mask()
 			step_30ms(mask)
+			if not active_run:
+				_scaled_ms_accum = 0.0
+				break
 
-		_interp_alpha = clampf(_scaled_ms_accum / 30.0, 0.0, 1.0)
-		position = _prev_draw_px.lerp(_curr_draw_px, _interp_alpha)
+		if active_run:
+			_interp_alpha = clampf(_scaled_ms_accum / 30.0, 0.0, 1.0)
+			position = _prev_draw_px.lerp(_curr_draw_px, _interp_alpha)
 	elif not idle_paused and visible and map_w > 0 and anim.c_i == 229:
 		_idle_ms_accum += minf(delta, 0.1) * 1000.0
 		if _idle_ms_accum > 150.0:
@@ -630,7 +651,11 @@ func step_30ms(input_mask: int) -> void:
 	bB = input_mask
 	_m_ri(30)
 	_check_flags_and_goal()
+	if not is_bot and goal_triggered and mission_mode in [4, 5]:
+		bB = 0
+		return
 	_tick_anim(30720)
+	_tick_continuous_score()
 	bB = 0
 
 	# Consume buffered tap once it triggers a transition OR enters a buffered-input state (bit 64),
@@ -1006,9 +1031,16 @@ func _enter_state(new_state: int) -> void:
 	var old_state := state_id
 	var sc_type := int(I[old_state * 14 + 12])
 	var sc_val := int(I[old_state * 14 + 13])
+	var next_sc_type := int(I[new_state * 14 + 12])
 
-	if not is_bot and sc_type in [1, 3]:
-		_award_score(sc_val, sc_type == 3, old_state)
+	if not is_bot:
+		if _cont_rate > 0 and new_state != _cont_state:
+			if next_sc_type == 0:
+				_reset_continuous_score()
+			else:
+				_finalize_continuous_score()
+		if sc_type in [1, 3]:
+			_award_score(sc_val, sc_type == 3, old_state)
 
 	match new_state:
 		20: bC |= 1
@@ -1032,6 +1064,7 @@ func _enter_state(new_state: int) -> void:
 		var new_sc_type := int(I[state_id * 14 + 12])
 		var new_sc_val := int(I[state_id * 14 + 13])
 		if new_sc_type == 0:
+			_reset_continuous_score()
 			stumbled.emit()
 			_drop_flow()
 			if AudioManager != null:
@@ -1039,10 +1072,39 @@ func _enter_state(new_state: int) -> void:
 			if InputHelper != null:
 				InputHelper.vibrate(45, 0.6)
 		elif new_sc_type in [2, 5]:
-			_award_score(new_sc_val, false, state_id)
+			# Exact GameEngine.k() (L8148-8155): continuous per-tick scoring while climbing/sliding!
+			_cont_rate = maxi(0, new_sc_val)
+			_cont_state = state_id
+			_cont_accum_total = 0
+			var mid := int(STATE_TO_MOVE_ID.get(state_id, 33))
+			performed_moves[mid] = int(performed_moves.get(mid, 0)) + 1
 			_gain_flow(120)
 		elif new_sc_type == 4:
 			_gain_flow(60)
+
+
+func _tick_continuous_score() -> void:
+	if is_bot or _cont_rate <= 0:
+		return
+	if state_id != _cont_state:
+		_finalize_continuous_score()
+		return
+	var I := AssetDb.i_a1_i_flat
+	var sc_type := int(I[state_id * 14 + 12]) if (state_id * 14 + 12) < I.size() else -1
+	# Exact GameEngine.aF() (line 8217): col12==2 always scores; col12==5 (wall climb) scores while moving UP (ent.r < 0)
+	if sc_type != 5 or ent.r < 0:
+		var gained := _cont_rate * flow_multiplier
+		if gained > 0:
+			score += gained
+			_cont_accum_total += gained
+		_gain_flow(8)
+
+
+func _finalize_continuous_score() -> void:
+	if _cont_accum_total > 0 and not is_bot:
+		var mid := int(STATE_TO_MOVE_ID.get(_cont_state, 33))
+		trick_performed.emit(mid, _cont_accum_total, flow_value)
+	_reset_continuous_score()
 
 
 func _award_score(pts: int, is_flip: bool, st: int) -> void:
@@ -2138,12 +2200,18 @@ func _check_flags_and_goal() -> void:
 				break
 		if all_done or mission_mode == 2:
 			if mid_x == gx and (mid_y == gy or mid_y == gy - 1):
+				_finalize_continuous_score()
 				if mission_mode in [4, 5]:
 					ent.h = -1536
 					ent.n = -1536
 					ent.l = ((gy + 1) << 10) - 1
 					ent.p = ent.l
 					ent.c_z = false
-					_sync_draw_cache()
+					active_run = false
+					var face_r := -1
+					if mentor_tile is Array and (mentor_tile as Array).size() >= 2:
+						var mentor_x_fp := int((mentor_tile as Array)[0]) * 1024 + 512
+						face_r = 1 if ent.k < mentor_x_fp else 0
+					set_idle_pose(face_r)
 				goal_triggered = true
 				goal_reached.emit()
