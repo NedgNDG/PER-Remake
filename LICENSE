@@ -1,0 +1,42 @@
+MIT License
+
+Copyright (c) 2026 Playman Extreme Running Remake Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Third-Party & Clean-Room Notice
+
+- This repository and its GitHub Releases do NOT contain or distribute any
+  copyrighted assets, sprites, levels, audio, icons, or release keystores from
+  the original "Playman Extreme Running" game. All trademarks, characters, and
+  original game content belong to Mr.Goodliving Ltd. / RealNetworks, Inc.
+- Users must supply their own legal copy of the original non-Nokia 240x320 J2ME
+  JAR to extract game data and build playable binaries locally.
+- Built releases of the standalone Windows installer bundle unmodified runtime
+  binaries of:
+  - Godot Engine 4.8.stable export templates (MIT License)
+    https://github.com/godotengine/godot
+  - FluidSynth v2.6.4 (GNU Lesser General Public License v2.1)
+    https://github.com/FluidSynth/fluidsynth
+  - libsndfile (GNU Lesser General Public License v2.1)
+    https://github.com/libsndfile/libsndfile
+  - cryptography (Apache-2.0 / BSD-3-Clause), NumPy (BSD-3-Clause),
+    PyInstaller (GPL-2.0 with bootloader exception)

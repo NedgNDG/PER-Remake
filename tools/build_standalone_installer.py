@@ -10,6 +10,7 @@ PlaymanExtremeRunningRemake_Installer.exe using:
 
 from __future__ import annotations
 
+import argparse
 import lzma
 import os
 import shutil
@@ -20,7 +21,7 @@ import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 FLUIDSYNTH_URL = "https://github.com/FluidSynth/fluidsynth/releases/download/v2.6.4/fluidsynth-v2.6.4-win10-x64-cpp11.zip"
 FLUIDSYNTH_FILES = ("fluidsynth.exe", "libfluidsynth-3.dll", "sndfile.dll")
@@ -226,12 +227,25 @@ def ensure_fluidsynth_runtime() -> List[Path]:
         if not p.is_file():
             raise RuntimeError(f"Missing FluidSynth runtime file: {p}")
         files.append(p)
+    for lic in sorted(fs_root.rglob("*")):
+        if lic.is_file() and lic.name.upper().startswith(("LICENSE", "COPYING")):
+            files.append(lic)
+            break
     print(f"[audio] Bundling FluidSynth v2.6.4 runtime ({sum(f.stat().st_size for f in files) / 1e6:.2f} MB uncompressed)")
     return files
 
 
-def main() -> int:
-    reuse_shells = "--reuse-shells" in sys.argv
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Build PlaymanExtremeRunningRemake_Installer.exe")
+    parser.add_argument("--reuse-shells", action="store_true", help="Reuse existing builds/_shells artifacts")
+    parser.add_argument("--ci", action="store_true", help="CI mode: keep output strictly inside builds/installer/")
+    parser.add_argument("--out", type=Path, default=None, help="Optional extra destination path for the built installer EXE")
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = parse_args(argv)
+    reuse_shells = args.reuse_shells
     shells_dir = PROJECT_ROOT / "builds" / "_shells"
     inst_dir = PROJECT_ROOT / "builds" / "installer"
     if not reuse_shells:
@@ -405,14 +419,22 @@ def main() -> int:
     if not final_exe.is_file():
         raise RuntimeError(f"PyInstaller failed to produce {final_exe}")
 
-    root_copy = REPO_ROOT / "PlaymanExtremeRunningRemake_Installer.exe"
-    backup_copy = REPO_ROOT / "backups" / "v1.0.0_remake" / "PlaymanExtremeRunningRemake_Installer_v1.0.0.exe"
-    shutil.copy2(final_exe, root_copy)
-    shutil.copy2(final_exe, backup_copy)
-
     print(f"\nSUCCESS: {final_exe} ({final_exe.stat().st_size / (1024 * 1024):.2f} MB)")
-    print(f"Copied to: {root_copy}")
-    print(f"Copied to: {backup_copy}")
+
+    if args.out is not None:
+        out_path = args.out.resolve()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(final_exe, out_path)
+        print(f"Copied to: {out_path}")
+    elif not args.ci:
+        if (REPO_ROOT / "Playman_Extreme_Running_240.jar").is_file():
+            root_copy = REPO_ROOT / "PlaymanExtremeRunningRemake_Installer.exe"
+            shutil.copy2(final_exe, root_copy)
+            print(f"Copied to: {root_copy}")
+        backup_copy = REPO_ROOT / "backups" / "v1.0.0_remake" / "PlaymanExtremeRunningRemake_Installer_v1.0.0.exe"
+        if backup_copy.parent.is_dir():
+            shutil.copy2(final_exe, backup_copy)
+            print(f"Copied to: {backup_copy}")
     return 0
 
 

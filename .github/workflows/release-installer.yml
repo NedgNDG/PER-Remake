@@ -1,0 +1,219 @@
+name: Build & Release Standalone Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Optional release tag (e.g. v1.0.0). Leave empty to upload artifact only."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATE_DIR: "4.8.stable"
+
+jobs:
+  build-installer:
+    name: Build Windows Standalone Installer (BYOJ)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clean-room repository audit
+        run: |
+          $forbidden = @()
+          foreach ($dir in @("assets/raw_extracted", "assets/audio")) {
+            if (Test-Path $dir) { $forbidden += $dir }
+          }
+          foreach ($f in @("assets/icon.png", "assets/icon.ico", "export_presets.cfg")) {
+            if (Test-Path $f) { $forbidden += $f }
+          }
+          $badFiles = Get-ChildItem -Recurse -File |
+            Where-Object { $_.FullName -notmatch '\\\.git\\' } |
+            Where-Object { $_.Extension -match '^\.(exe|apk|pck|jar|jks|keystore|ogg|wav)$' }
+          foreach ($bf in $badFiles) {
+            $forbidden += $bf.FullName
+          }
+          if ($forbidden.Count -gt 0) {
+            Write-Error ("Clean-room audit failed! Forbidden files found:`n" + ($forbidden -join "`n"))
+            exit 1
+          }
+          Write-Host "Clean-room audit passed: 0 copyrighted assets or compiled binaries in checkout."
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy soundfile cryptography pyinstaller
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Verify Android SDK
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk -or -not (Test-Path $sdk)) {
+            $sdk = "C:\Android\android-sdk"
+          }
+          if (-not (Test-Path $sdk)) {
+            throw "Android SDK not found on runner."
+          }
+          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          $hasSigner = (Get-ChildItem -Path (Join-Path $sdk "build-tools") -Recurse -Filter "apksigner.bat" -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
+          $hasPlatform = (Get-ChildItem -Path (Join-Path $sdk "platforms") -Directory -Filter "android-*" -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
+          if (-not $hasSigner -or -not $hasPlatform) {
+            $sdkmgr = Get-ChildItem -Path (Join-Path $sdk "cmdline-tools") -Recurse -Filter "sdkmanager.bat" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $sdkmgr) {
+              throw "Missing Android build-tools/platform and sdkmanager.bat not found."
+            }
+            & $sdkmgr --install "build-tools;35.0.0" "platforms;android-35" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed with exit code $LASTEXITCODE" }
+          }
+          Write-Host "Android SDK verified at $sdk"
+
+      - name: Cache Godot 4.8.stable editor & export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}\godot-4.8-stable
+            ${{ env.APPDATA }}\Godot\export_templates\4.8.stable
+          key: godot-${{ env.GODOT_VERSION }}-win64-v1
+
+      - name: Download & configure Godot 4.8.stable
+        run: |
+          $godotDir = Join-Path $env:RUNNER_TEMP "godot-4.8-stable"
+          $tplDir = Join-Path $env:APPDATA "Godot\export_templates\$($env:GODOT_TEMPLATE_DIR)"
+          New-Item -ItemType Directory -Force -Path $godotDir | Out-Null
+          New-Item -ItemType Directory -Force -Path $tplDir | Out-Null
+
+          $godotExe = Join-Path $godotDir "Godot_v$($env:GODOT_VERSION)_win64.exe"
+          if (-not (Test-Path $godotExe)) {
+            $editorZip = Join-Path $env:RUNNER_TEMP "godot_editor.zip"
+            $editorUrl = "https://github.com/godotengine/godot/releases/download/$($env:GODOT_VERSION)/Godot_v$($env:GODOT_VERSION)_win64.exe.zip"
+            Write-Host "Downloading $editorUrl"
+            Invoke-WebRequest -Uri $editorUrl -OutFile $editorZip -UseBasicParsing
+            Expand-Archive -Path $editorZip -DestinationPath $godotDir -Force
+            Remove-Item $editorZip -Force
+          }
+
+          $needWinTpl = -not (Test-Path (Join-Path $tplDir "windows_release_x86_64.exe"))
+          $needAndTpl = -not (Test-Path (Join-Path $tplDir "android_release.apk"))
+          if ($needWinTpl -or $needAndTpl) {
+            $tplZip = Join-Path $env:RUNNER_TEMP "godot_templates.tpz"
+            $tplUrl = "https://github.com/godotengine/godot/releases/download/$($env:GODOT_VERSION)/Godot_v$($env:GODOT_VERSION)_export_templates.tpz"
+            Write-Host "Downloading $tplUrl"
+            Invoke-WebRequest -Uri $tplUrl -OutFile $tplZip -UseBasicParsing
+
+            # .tpz is a standard ZIP archive; extract only needed templates via Python zipfile
+            @'
+          import os, pathlib, sys, zipfile
+          tpl_zip = pathlib.Path(sys.argv[1])
+          dst = pathlib.Path(sys.argv[2])
+          dst.mkdir(parents=True, exist_ok=True)
+          want = {"windows_release_x86_64.exe", "android_release.apk", "version.txt"}
+          with zipfile.ZipFile(tpl_zip, "r") as zf:
+              for info in zf.infolist():
+                  name = pathlib.PurePosixPath(info.filename).name
+                  if name in want:
+                      out = dst / name
+                      with zf.open(info) as src, out.open("wb") as f:
+                          while chunk := src.read(1024 * 1024):
+                              f.write(chunk)
+                      print(f"Extracted {out} ({out.stat().st_size:,} bytes)")
+          missing = want - {p.name for p in dst.iterdir()}
+          if missing:
+              raise RuntimeError(f"Missing extracted templates: {missing}")
+          '@ | python - $tplZip $tplDir
+            if ($LASTEXITCODE -ne 0) { throw "Template extraction failed with exit code $LASTEXITCODE" }
+            Remove-Item $tplZip -Force
+          }
+
+          $javaPosix = ($env:JAVA_HOME -replace '\\', '/')
+          $sdkPosix = ($env:ANDROID_HOME -replace '\\', '/')
+          $settingsPath = Join-Path $env:APPDATA "Godot\editor_settings-4.8.tres"
+          @"
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$javaPosix"
+          export/android/android_sdk_path = "$sdkPosix"
+          "@ | Set-Content -Path $settingsPath -Encoding utf8
+
+          "GODOT_BIN=$godotExe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Configured Godot 4.8.stable at $godotExe"
+
+      - name: Build standalone installer (clean-room shells + FluidSynth v2.6.4 + PyInstaller)
+        run: |
+          python -u tools/build_standalone_installer.py --ci
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed with exit code $LASTEXITCODE" }
+
+      - name: Verify installer output & generate SHA256SUMS.txt
+        run: |
+          $exe = "builds\installer\PlaymanExtremeRunningRemake_Installer.exe"
+          if (-not (Test-Path $exe)) { throw "Installer EXE missing at $exe" }
+          $size = (Get-Item $exe).Length
+          Write-Host "Built installer size: $size bytes ($([math]::Round($size / 1MB, 2)) MB)"
+          if ($size -lt 50MB) { throw "Installer EXE unexpectedly small ($size bytes)" }
+
+          $proc = Start-Process -FilePath $exe -ArgumentList "--help" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Installer --help returned exit code $($proc.ExitCode)" }
+
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLower()
+          "$hash  PlaymanExtremeRunningRemake_Installer.exe" | Set-Content -Path "builds\installer\SHA256SUMS.txt" -Encoding ascii
+          Write-Host "SHA256: $hash"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlaymanExtremeRunningRemake_Installer
+          path: |
+            builds/installer/PlaymanExtremeRunningRemake_Installer.exe
+            builds/installer/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            builds/installer/PlaymanExtremeRunningRemake_Installer.exe
+            builds/installer/SHA256SUMS.txt
+          body: |
+            ## Playman Extreme Running Remake — Standalone Installer (BYOJ)
+
+            **English:**
+            This release contains **only** the clean-room, asset-free Windows standalone installer (`PlaymanExtremeRunningRemake_Installer.exe`). No copyrighted game assets and no prebuilt game `.exe` / `.apk` binaries are included.
+            - No Godot, Android SDK, Java, FFmpeg, or Python required.
+            - Provide your own legal **non-Nokia `240×320`** *Playman Extreme Running* `.jar` (any localization) to build **Windows (`.exe`)** and/or **Android (`.apk`)** locally.
+            - Includes bundled **FluidSynth v2.6.4** (LGPL-2.1) for authentic General MIDI → OGG Vorbis synthesis via Windows `gm.dls`.
+            - See [`README.md`](README.md) for full details and source-build instructions.
+
+            **Русский:**
+            Этот релиз содержит **только** чистый автономный установщик для Windows (`PlaymanExtremeRunningRemake_Installer.exe`) без защищённых ресурсов и без готовых сборок игры (`.exe` / `.apk`).
+            - Godot, Android SDK, Java, FFmpeg и Python **не требуются**.
+            - Укажите вашу легальную копию **Playman Extreme Running** `.jar` (`240×320`, **не Nokia**, любой язык) и соберите **Windows (`.exe`)** и/или **Android (`.apk`)** локально.
+            - В установщик встроен **FluidSynth v2.6.4** (LGPL-2.1) для точного синтеза MIDI → OGG Vorbis через системный `gm.dls`.
+            - Подробности и инструкция по самостоятельной сборке из исходников — в [`README.ru.md`](README.ru.md).
