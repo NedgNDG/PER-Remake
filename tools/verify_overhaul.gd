@@ -746,6 +746,25 @@ func _ready() -> void:
 				"%s finish enters idle clip 228 facing Spike (goal=%s, run=%s, c_i=%d, bz=%s, phase=%d)" % [w_lbl, str(wr.goal_triggered), str(wr.active_run), wr.anim.c_i, str(wr.ent.b_z), mm_node.phase]
 			)
 
+		# 18d. Flag Hunt (D0M3, mode 1) must NOT point to flags via arrow OR intro camera pan
+		main_inst._start_gameplay(0, 3, true)
+		await get_tree().process_frame
+		_check(
+			mm_node.mode == MissionManager.Mode.FLAG_HUNT and mm_node.get_active_target_world_pos(Vector2.ZERO) == null,
+			"Flag Hunt (D0M3) returns null target (no off-screen arrow)"
+		)
+		_check(
+			absf(cam_node.target_pos.x - (69.0 * 32.0 + 16.0)) > 60.0,
+			"Flag Hunt (D0M3) intro does not pan camera to Flag 0 (target_x=%.1f)" % cam_node.target_pos.x
+		)
+		main_inst._start_gameplay(0, 3, false)
+		await get_tree().process_frame
+		var arrow_node := main_inst.get_node("HudLayer/CheckpointArrow") as CheckpointArrow
+		_check(
+			arrow_node != null and arrow_node.target_world_pos == null,
+			"Flag Hunt (D0M3) running leaves CheckpointArrow.target_world_pos == null"
+		)
+
 		main_inst.queue_free()
 
 	sim.queue_free()

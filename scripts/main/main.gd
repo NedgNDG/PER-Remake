@@ -541,7 +541,7 @@ func _on_dialogue_page_changed(page_idx: int, is_outro: bool) -> void:
 			_cam.start_pan_to(_tile_to_world_center(flags[0]), 3.0)
 		else:
 			_cam.start_pan_to(start_focus, 3.6)
-	elif _mm.mode in [MissionManager.Mode.FLAG_HUNT, MissionManager.Mode.SCORE_FLOW, MissionManager.Mode.CHALLENGE]:
+	elif _mm.mode in [MissionManager.Mode.SCORE_FLOW, MissionManager.Mode.CHALLENGE]:
 		if page_idx == 0 and not flags.is_empty() and flags[0] is Array:
 			_cam.start_pan_to(_tile_to_world_center(flags[0]), 2.6)
 		else:

@@ -330,33 +330,21 @@ func _all_flags_collected() -> bool:
 	return true
 
 
-func get_active_target_world_pos(player_pos: Vector2) -> Variant:
+func get_active_target_world_pos(_player_pos: Vector2) -> Variant:
+	if mode == Mode.FLAG_HUNT:
+		return null
 	if mode == Mode.CHALLENGE and district_id in [8, 10, 11]:
 		return null
 	if _player == null:
 		return null
 	var flags: Array = mission_data.get("flags", [])
-	if mode == Mode.FLAG_HUNT:
-		var best_dist := INF
-		var best_pos: Variant = null
-		for i in range(flags.size()):
-			if _player.collected_flags[i] != 0:
-				continue
-			var fp: Array = flags[i]
-			var wp := Vector2(float(fp[0]) * TileCollision.TILE_PX + 16.0, float(fp[1]) * TileCollision.TILE_PX + 16.0)
-			var d := player_pos.distance_to(wp)
-			if d < best_dist:
-				best_dist = d
-				best_pos = wp
-		return best_pos
-	else:
-		var fi := get_active_flag_index()
-		if fi >= 0 and fi < flags.size():
-			var fp2: Array = flags[fi]
-			return Vector2(float(fp2[0]) * TileCollision.TILE_PX + 16.0, float(fp2[1]) * TileCollision.TILE_PX + 16.0)
-		if mission_data.get("goal", null) is Array:
-			var g: Array = mission_data["goal"]
-			return Vector2(float(g[0]) * TileCollision.TILE_PX + 16.0, float(g[1]) * TileCollision.TILE_PX + 16.0)
+	var fi := get_active_flag_index()
+	if fi >= 0 and fi < flags.size():
+		var fp2: Array = flags[fi]
+		return Vector2(float(fp2[0]) * TileCollision.TILE_PX + 16.0, float(fp2[1]) * TileCollision.TILE_PX + 16.0)
+	if mission_data.get("goal", null) is Array:
+		var g: Array = mission_data["goal"]
+		return Vector2(float(g[0]) * TileCollision.TILE_PX + 16.0, float(g[1]) * TileCollision.TILE_PX + 16.0)
 	return null
 
 
