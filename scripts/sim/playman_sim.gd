@@ -1878,7 +1878,6 @@ func _snap_wall(facing_r: bool, wx: int, wy: int) -> void:
 		_solve_vert(probes[0], wx, wy, 0, 0, 1024, 0, true)
 	else:
 		_solve_vert(probes[0], wx, wy, 1024, 0, 0, 1024, false)
-	ent.b_i = 0
 	probes[2].k = 0
 
 

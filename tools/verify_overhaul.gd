@@ -877,6 +877,83 @@ func _ready() -> void:
 			"D06M3 SCORE_FLOW times out with title_id=179 (phase=%d, res=%s)" % [mm_node.phase, str(mm_node._pending_result)]
 		)
 
+		# 21. Regression tests: Monkey to Flip (S66->S67->S70->S2) & Spider Vault (S68->S69->S70->S2) — no upward teleport
+		var vault_cases := [
+			{"label": "Monkey to Flip (right)", "tx": 40, "ty": 7, "right": true, "input": 1, "state": 67, "move_id": RunnerController.MoveId.MONKEY_TO_FLIP},
+			{"label": "Monkey to Flip (left)", "tx": 50, "ty": 7, "right": false, "input": 1, "state": 67, "move_id": RunnerController.MoveId.MONKEY_TO_FLIP},
+			{"label": "Spider Vault (right)", "tx": 40, "ty": 7, "right": true, "input": 2, "state": 69, "move_id": RunnerController.MoveId.SPIDER_VAULT},
+			{"label": "Spider Vault (left)", "tx": 50, "ty": 7, "right": false, "input": 2, "state": 69, "move_id": RunnerController.MoveId.SPIDER_VAULT},
+		]
+		var box_cx := 45 * 1024 + 512
+		var floor_y := 8 * 1024
+		for vc in vault_cases:
+			var v_lbl: String = vc["label"]
+			var v_right: bool = vc["right"]
+			var v_in: int = vc["input"]
+			var v_state: int = vc["state"]
+			var v_mid: int = vc["move_id"]
+			sim.is_bot = false
+			sim.setup_level(AssetDb.get_district(5), 0)
+			sim.reset_runner(int(vc["tx"]), int(vc["ty"]), true)
+			sim.reset_score_and_flow()
+			sim.ent.b_z = v_right
+			sim._enter_state(2)
+			var fwd_mask := 16 + (4 if v_right else 8)
+			var saw_target := false
+			var b_i_ok := true
+			var saw_s2_after := false
+			var follow_ticks := 0
+			var tapped_vault_combo := false
+			var max_floor_err := 0
+			var landed_grounded := true
+			var s2_first_l := -1
+			var ungrounded_ticks: Array[String] = []
+			for _tick in range(120):
+				var mask := 0
+				if not saw_target:
+					if sim.state_id == 2:
+						var dist_x := absi(sim.ent.k - box_cx)
+						if dist_x <= 2600 and absi(sim.ent.q) > 1750:
+							mask = fwd_mask
+					elif sim.state_id == 56 and not tapped_vault_combo:
+						mask = v_in
+						tapped_vault_combo = true
+				sim.step_30ms(mask)
+				if sim.state_id == v_state:
+					saw_target = true
+					if sim.ent.b_i != 2:
+						b_i_ok = false
+				elif saw_target and sim.state_id == 2:
+					if not saw_s2_after:
+						saw_s2_after = true
+						s2_first_l = sim.ent.l
+					var err := absi(sim.ent.l - floor_y)
+					if err > max_floor_err:
+						max_floor_err = err
+					if not sim.grounded:
+						ungrounded_ticks.append("%d(k=%d,l=%d,p2k=%d)" % [follow_ticks, sim.ent.k, sim.ent.l, sim.probes[2].k])
+						if follow_ticks >= 1:
+							landed_grounded = false
+					follow_ticks += 1
+					if follow_ticks >= 10:
+						break
+			_check(
+				saw_target and saw_s2_after and follow_ticks >= 10,
+				"%s entered S%d and returned to S2 (saw=%s, s2=%s, follow=%d, end_s=%d)" % [v_lbl, v_state, str(saw_target), str(saw_s2_after), follow_ticks, sim.state_id]
+			)
+			_check(
+				b_i_ok,
+				"%s kept ent.b_i == 2 during S%d" % [v_lbl, v_state]
+			)
+			_check(
+				saw_s2_after and max_floor_err <= 4 and landed_grounded,
+				"%s landed cleanly on floor y=%d without upward teleport (first_l=%d, max_err=%d, grounded=%s, ungrounded=%s)" % [v_lbl, floor_y, s2_first_l, max_floor_err, str(landed_grounded), str(ungrounded_ticks)]
+			)
+			_check(
+				sim.performed_moves.has(v_mid) and sim.score >= 250,
+				"%s recorded MoveId %d and awarded >= 250 pts (score=%d, moves=%s)" % [v_lbl, v_mid, sim.score, str(sim.performed_moves)]
+			)
+
 		main_inst.queue_free()
 
 	sim.queue_free()
