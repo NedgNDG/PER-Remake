@@ -1,8 +1,32 @@
-# Playman Extreme Running Remake (Godot 4.8) — BYOJ v1.0.0
+# Playman Extreme Running Remake (Godot 4.8) — v1.0.0
 
 Кроссплатформенный ремейк **Playman Extreme Running** на базе **Godot 4.8** (Windows x86_64 и Android) по схеме **BYOJ (Bring Your Own JAR)**: все оригинальные спрайты, уровни, таблицы, музыка и звуки распаковываются напрямую из вашей легальной копии J2ME-игры.
 
-> **Важно:** в репозитории и BYOJ-архиве **нет** защищённых авторским правом ресурсов оригинальной игры (спрайтов, уровней, аудио, иконки и ключей подписи).
+> **Важно:** в репозитории, архиве и установщике **нет** защищённых авторским правом ресурсов оригинальной игры (спрайтов, уровней, аудио, иконки и ключей подписи).
+
+---
+
+## Автономный установщик `PlaymanExtremeRunningRemake_Installer.exe` (рекомендуется)
+
+Один файл для Windows — **НЕ требует Godot, Android SDK, JDK, FFmpeg или Python**.
+
+1. Запустите `PlaymanExtremeRunningRemake_Installer.exe`.
+2. Укажите ваш `.jar` **Playman Extreme Running** (`240×320`, **НЕ для Nokia**, любой язык).
+3. Отметьте галочками, что собрать: **Windows (`.exe`, 64-bit)**, **Android (`.apk`, готовый к установке)** или оба варианта.
+4. Выберите папку и нажмите **«Собрать игру»**.
+
+Внутри установщика:
+- чистые (без игровых ресурсов) оболочки Godot 4.8 для Windows и Android;
+- распаковщик спрайтов, таблиц, сцен и 12 районов;
+- синтезатор 17 MIDI-треков → OGG Vorbis (через встроенный в Windows `gm.dls` и `libsndfile`, с резервным синтезатором);
+- патчер иконки и сборщик Godot PCK v4 для Windows;
+- zipalign + подписант **APK Signature Scheme v1 + v2** для Android (7.0–17+).
+
+Консольный режим установщика:
+```bat
+PlaymanExtremeRunningRemake_Installer.exe --cli --jar "playman_240x320.jar" --targets both --out ".\Game"
+PlaymanExtremeRunningRemake_Installer.exe --validate-only --jar "playman_240x320.jar"
+```
 
 ---
 
@@ -17,7 +41,7 @@
 
 ---
 
-## Требования для сборки
+## Сборка из исходников (для разработчиков)
 
 | Компонент | Windows (`.exe`) | Android (`.apk`) |
 |---|---|---|
@@ -27,18 +51,8 @@
 | **FFmpeg** (в `PATH` или пакет `imageio-ffmpeg`) — для кодирования WAV → OGG | Да | Да |
 | **Android SDK** (`build-tools` с `apksigner` + `platforms/android-36`) | Нет | Да |
 
----
-
-## Запуск графического сборщика (GUI)
-
-- **Windows:** запустите `Build_Playman_Remake.bat` (двойным кликом).
-- **Linux / macOS:** выполните `./Build_Playman_Remake.sh`.
-
-В окне сборщика:
-1. Выберите ваш `.jar` **240×320 (не Nokia)** — сборщик сразу проверит его и покажет результат.
-2. Отметьте галочками, что собирать: **Windows (.exe, x86_64)**, **Android (.apk, arm64 / armv7 / x86_64)** или **оба варианта сразу**, и выберите папку вывода.
-3. Проверьте строки окружения (Godot 4.8, JDK, FFmpeg, Android SDK — автопоиск + возможность указать путь вручную).
-4. Нажмите **«Собрать выбранное»**.
+- Пересобрать сам автономный установщик: `python tools/build_standalone_installer.py`
+- Классический сборщик из исходников (GUI): `Build_Playman_Remake.bat` / `./Build_Playman_Remake.sh`
 
 ---
 

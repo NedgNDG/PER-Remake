@@ -52,7 +52,13 @@ func get_track_stream(track_id: int) -> AudioStream:
 	if _stream_cache.has(track_id):
 		return _stream_cache[track_id]
 	var path := AUDIO_DIR + "track_%02d.ogg" % track_id
-	var stream := load(path) as AudioStream
+	var stream: AudioStream = null
+	if ResourceLoader.exists(path):
+		stream = load(path) as AudioStream
+	if stream == null:
+		var bytes := FileAccess.get_file_as_bytes(path)
+		if not bytes.is_empty():
+			stream = AudioStreamOggVorbis.load_from_buffer(bytes)
 	if stream is AudioStreamOggVorbis:
 		(stream as AudioStreamOggVorbis).loop = not SFX_IDS.has(track_id)
 	_stream_cache[track_id] = stream

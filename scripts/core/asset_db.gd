@@ -79,6 +79,22 @@ func _read_json(path: String) -> Dictionary:
 	return {}
 
 
+func _load_texture_any(path: String) -> Texture2D:
+	if ResourceLoader.exists(path):
+		var loaded := load(path) as Texture2D
+		if loaded != null:
+			return loaded
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return null
+	var img := Image.new()
+	var err := img.load_png_from_buffer(bytes)
+	if err != OK:
+		push_error("AssetDb: failed to decode raw PNG %s (err=%d)" % [path, err])
+		return null
+	return ImageTexture.create_from_image(img)
+
+
 func _load_manifest() -> void:
 	var manifest := _read_json(MANIFEST_PATH)
 	if manifest.is_empty():
@@ -94,7 +110,7 @@ func _load_manifest() -> void:
 	for p_idx in range(9):
 		var a_info: Dictionary = atlases.get(str(p_idx), {})
 		var fname: String = str(a_info.get("file", "atlas_g%d.png" % p_idx))
-		var tex: Texture2D = load(SPRITES_DIR + fname) as Texture2D
+		var tex: Texture2D = _load_texture_any(SPRITES_DIR + fname)
 		atlas_textures[p_idx] = tex
 		if tex == null:
 			push_error("AssetDb: failed to load atlas " + fname)
