@@ -1,0 +1,14 @@
+.godot/
+assets/raw_extracted/
+assets/audio/
+assets/icon.png
+assets/icon.png.import
+assets/icon.ico
+assets/fonts/*.import
+builds/
+.local_keystore/
+export_presets.cfg
+*.jar
+*.tmp
+*.log
+__pycache__/

@@ -1,0 +1,63 @@
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scripts/main/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/gameplay/world_view.tscn" id="2_world"]
+[ext_resource type="Script" path="res://scripts/sim/mission_manager.gd" id="3_mm"]
+[ext_resource type="Script" path="res://scripts/ui/checkpoint_arrow.gd" id="4_arrow"]
+[ext_resource type="PackedScene" path="res://scenes/ui/dialogue_overlay.tscn" id="5_dlg"]
+[ext_resource type="PackedScene" path="res://scenes/ui/mission_result_overlay.tscn" id="6_res"]
+[ext_resource type="PackedScene" path="res://scenes/ui/touch_controls.tscn" id="8_tc"]
+[ext_resource type="PackedScene" path="res://scenes/ui/pause_overlay.tscn" id="9_pause"]
+[ext_resource type="PackedScene" path="res://scenes/menus/menu_root.tscn" id="10_menu"]
+[ext_resource type="Script" path="res://scripts/ui/original_flow_hud.gd" id="11_flow"]
+[ext_resource type="Script" path="res://scripts/ui/intro_overlay.gd" id="12_intro"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main")
+
+[node name="MissionManager" type="Node" parent="."]
+script = ExtResource("3_mm")
+
+[node name="WorldView" parent="." instance=ExtResource("2_world")]
+
+[node name="HudLayer" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="OriginalFlowHud" type="Node2D" parent="HudLayer"]
+visible = false
+script = ExtResource("11_flow")
+
+[node name="HudRoot" type="Control" parent="HudLayer"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="CheckpointArrow" type="Node2D" parent="HudLayer"]
+script = ExtResource("4_arrow")
+
+[node name="TouchControls" parent="HudLayer" instance=ExtResource("8_tc")]
+
+[node name="DialogueOverlay" parent="HudLayer" instance=ExtResource("5_dlg")]
+
+[node name="MissionResultOverlay" parent="HudLayer" instance=ExtResource("6_res")]
+
+[node name="PauseOverlay" parent="HudLayer" instance=ExtResource("9_pause")]
+
+[node name="MenuLayer" type="CanvasLayer" parent="."]
+layer = 20
+
+[node name="MenuRoot" parent="MenuLayer" instance=ExtResource("10_menu")]
+
+[node name="IntroOverlay" type="Control" parent="MenuLayer"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("12_intro")

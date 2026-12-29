@@ -1,0 +1,43 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/parallax_sky.gd" id="1_sky"]
+[ext_resource type="Script" path="res://scripts/world/level_renderer.gd" id="2_lvl"]
+[ext_resource type="Script" path="res://scripts/world/adaptive_camera.gd" id="3_cam"]
+[ext_resource type="Script" path="res://scripts/sim/playman_sim.gd" id="4_sim"]
+[ext_resource type="PackedScene" path="res://scenes/entities/runner_skeleton.tscn" id="5_skel"]
+[ext_resource type="Script" path="res://scripts/world/parkour_vfx.gd" id="6_vfx"]
+[ext_resource type="Script" path="res://scripts/entities/mentor_npc.gd" id="7_mentor"]
+
+[node name="WorldView" type="Node2D"]
+
+[node name="SkyLayer" type="CanvasLayer" parent="."]
+layer = -10
+
+[node name="ParallaxSky" type="Node2D" parent="SkyLayer"]
+script = ExtResource("1_sky")
+
+[node name="LevelRenderer" type="Node2D" parent="."]
+script = ExtResource("2_lvl")
+
+[node name="GhostSkeleton" parent="." instance=ExtResource("5_skel")]
+visible = false
+ghost_mode = true
+
+[node name="MentorNpc" type="Node2D" parent="."]
+visible = false
+script = ExtResource("7_mentor")
+
+[node name="RivalRunner" type="Node2D" parent="."]
+visible = false
+script = ExtResource("4_sim")
+is_bot = true
+
+[node name="Runner" type="Node2D" parent="."]
+script = ExtResource("4_sim")
+
+[node name="ParkourVfx" type="Node2D" parent="."]
+z_index = 5
+script = ExtResource("6_vfx")
+
+[node name="AdaptiveCamera" type="Camera2D" parent="."]
+script = ExtResource("3_cam")
