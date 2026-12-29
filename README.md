@@ -16,7 +16,8 @@ A cross-platform **Godot 4.8** remake of **Playman Extreme Running** for **Windo
 - **Modern controls:** keyboard, gamepad, and **4 redesigned touch layouts** (`buttons`, `left_handed`, `dpad`, `swipes`) with scale/opacity sliders.
 - **Persistent atomic saves & ghosts:** records, settings, unlocked districts, and best-run ghosts saved to disk (`saves.json` / `ghosts.json`), plus JSON backup export/import.
 - **External JSON locales:** `en` and `ru` out of the box (`assets/locales/`), decoupled from the JAR's language file.
-- **Android Package ID:** `com.playman.extremerunning.godot`.
+- **Dedicated Android Package ID:** `com.playman.extremerunning.godot`.
+- **Future updates:** new content planned for upcoming releases.
 
 ---
 
