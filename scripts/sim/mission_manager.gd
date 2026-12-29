@@ -56,31 +56,42 @@ func configure(dist_data: Dictionary, miss_idx: int, player: Node) -> void:
 	is_multiplayer = false
 	_skip_course_tour_once = false
 
-	# Configure time limits & score targets
+	# Configure authentic time limits & score targets from z_a1_i (GameEngine.java:7495-7503, 10447-10515)
 	time_limit_ms = 0
 	target_score = 0
 	var raw_rec: Array = district_data.get("raw_z_a1_i", [])
+	var param_idx := 13 + mission_index * 3
+	var m_param := int(raw_rec[param_idx]) if param_idx < raw_rec.size() else -1
+	var m_param_time := (m_param & 0x7FFFFFFF) if (m_param < -2) else 0
 	match mode:
 		Mode.SPRINT:
-			time_limit_ms = int(district_data.get("sprint_time_ms", 60000))
+			# GameEngine.java:10447 / 10839 uses rec[5] (flag_time_ms = 120000 ms)
+			time_limit_ms = int(raw_rec[5]) if raw_rec.size() > 5 else int(district_data.get("flag_time_ms", 120000))
 		Mode.FLAG_HUNT:
-			time_limit_ms = int(district_data.get("flag_time_ms", 120000))
+			# GameEngine.java:7499 / 10467 / 10848 uses aR = z_a1_i[d*28 + 13 + m*3] & 0x7FFFFFFF
+			time_limit_ms = m_param_time if m_param_time > 0 else int(district_data.get("flag_time_ms", 120000))
 		Mode.SCORE_FLOW:
-			# Authentic score target stored in district metadata (positive value >= 500)
-			if raw_rec.size() > 21 and int(raw_rec[21]) >= 500:
-				target_score = int(raw_rec[21])
+			# GameEngine.java:10484 / 10858 uses z_a1_i[d*28 + 4] for time limit, and z_a1_i[d*28 + 13 + m*3] for target score!
+			time_limit_ms = int(raw_rec[4]) if raw_rec.size() > 4 else int(district_data.get("sprint_time_ms", 60000))
+			if m_param > 0:
+				target_score = m_param
 			else:
 				target_score = 2000 + district_id * 500
 		Mode.CHALLENGE:
+			# GameEngine.java:7499 / 10510 / 10869 uses aR = z_a1_i[d*28 + 13 + m*3] & 0x7FFFFFFF for ALL 7 challenges
+			time_limit_ms = m_param_time
 			match district_id:
 				8:
-					time_limit_ms = 20000
+					if time_limit_ms <= 0:
+						time_limit_ms = 30000
 					target_score = 2000
 				10:
-					time_limit_ms = 20000
+					if time_limit_ms <= 0:
+						time_limit_ms = 20000
 					target_score = 3200
 				11:
-					time_limit_ms = 20000
+					if time_limit_ms <= 0:
+						time_limit_ms = 20000
 					target_score = 5000
 		Mode.WARMUP_1, Mode.WARMUP_2:
 			time_limit_ms = 0

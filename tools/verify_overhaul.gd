@@ -820,6 +820,63 @@ func _ready() -> void:
 			"Replaying already completed mission does NOT re-trigger unlock modal"
 		)
 
+		# 20. Authentic original timers & targets across ALL 12 districts (GameEngine.java:7495-7503, 10447-10515)
+		var all_timers_ok := true
+		var sf_cnt := 0
+		var fh_cnt := 0
+		var ch_cnt := 0
+		for did in range(AssetDb.get_district_count()):
+			var dd_t := AssetDb.get_district(did)
+			var raw_t: Array = dd_t.get("raw_z_a1_i", [])
+			var ms_t: Array = dd_t.get("missions", [])
+			for mi in range(ms_t.size()):
+				var md_t := int((ms_t[mi] as Dictionary).get("mode", 0))
+				mm_node.configure(dd_t, mi, r_p)
+				var mp_t := int(raw_t[13 + mi * 3])
+				if md_t == MissionManager.Mode.SCORE_FLOW:
+					sf_cnt += 1
+					if mm_node.time_limit_ms != int(raw_t[4]) or mm_node.time_limit_ms <= 0 or mm_node.target_score != mp_t:
+						all_timers_ok = false
+						push_error("SCORE_FLOW mismatch D%02dM%d: lim=%d exp=%d tgt=%d exp=%d" % [did, mi, mm_node.time_limit_ms, int(raw_t[4]), mm_node.target_score, mp_t])
+				elif md_t == MissionManager.Mode.FLAG_HUNT:
+					fh_cnt += 1
+					var exp_fh := mp_t & 0x7FFFFFFF
+					if mm_node.time_limit_ms != exp_fh or exp_fh <= 0:
+						all_timers_ok = false
+						push_error("FLAG_HUNT mismatch D%02dM%d: lim=%d exp=%d" % [did, mi, mm_node.time_limit_ms, exp_fh])
+				elif md_t == MissionManager.Mode.CHALLENGE:
+					ch_cnt += 1
+					var exp_ch := mp_t & 0x7FFFFFFF
+					if mm_node.time_limit_ms != exp_ch or exp_ch <= 0:
+						all_timers_ok = false
+						push_error("CHALLENGE mismatch D%02dM%d: lim=%d exp=%d" % [did, mi, mm_node.time_limit_ms, exp_ch])
+		_check(all_timers_ok and sf_cnt == 12 and fh_cnt == 12 and ch_cnt == 7, "All 12 districts match original z_a1_i timers & targets (SF=%d, FH=%d, CH=%d)" % [sf_cnt, fh_cnt, ch_cnt])
+
+		# Spot checks + SCORE_FLOW timeout on D06M3 (30000 ms, 2000 pts)
+		mm_node.configure(AssetDb.get_district(0), 4, r_p)
+		_check(mm_node.time_limit_ms == 120000 and mm_node.target_score == 500, "D00M4 SCORE_FLOW == 120000 ms / 500 pts")
+		mm_node.configure(AssetDb.get_district(11), 3, r_p)
+		_check(mm_node.time_limit_ms == 70000 and mm_node.target_score == 8500, "D11M3 SCORE_FLOW == 70000 ms / 8500 pts")
+		mm_node.configure(AssetDb.get_district(11), 2, r_p)
+		_check(mm_node.time_limit_ms == 49000, "D11M2 FLAG_HUNT == 49000 ms")
+		mm_node.configure(AssetDb.get_district(2), 0, r_p)
+		_check(mm_node.time_limit_ms == 25000, "D02M0 CHALLENGE == 25000 ms")
+		mm_node.configure(AssetDb.get_district(5), 0, r_p)
+		_check(mm_node.time_limit_ms == 40000, "D05M0 CHALLENGE == 40000 ms")
+		mm_node.configure(AssetDb.get_district(8), 0, r_p)
+		_check(mm_node.time_limit_ms == 30000, "D08M0 CHALLENGE == 30000 ms")
+		mm_node.configure(AssetDb.get_district(6), 3, r_p)
+		_check(mm_node.time_limit_ms == 30000 and mm_node.target_score == 2000, "D06M3 SCORE_FLOW == 30000 ms / 2000 pts")
+		mm_node.start_mission(false)
+		mm_node.elapsed_ms = 29990
+		mm_node.tick_running(0.05)
+		_check(
+			mm_node.phase == MissionManager.Phase.RESULTS
+			and not bool(mm_node._pending_result.get("won", true))
+			and int(mm_node._pending_result.get("title_id", -1)) == 179,
+			"D06M3 SCORE_FLOW times out with title_id=179 (phase=%d, res=%s)" % [mm_node.phase, str(mm_node._pending_result)]
+		)
+
 		main_inst.queue_free()
 
 	sim.queue_free()
