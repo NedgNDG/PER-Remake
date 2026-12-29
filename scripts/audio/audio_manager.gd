@@ -24,11 +24,13 @@ var _paused_by_focus: bool = false
 func _ready() -> void:
 	_music_player = AudioStreamPlayer.new()
 	_music_player.name = "MusicPlayer"
+	_music_player.max_polyphony = 1
 	add_child(_music_player)
 
 	for i in range(SFX_POOL_SIZE):
 		var p := AudioStreamPlayer.new()
 		p.name = "SfxPlayer%d" % i
+		p.max_polyphony = 1
 		add_child(p)
 		_sfx_pool.append(p)
 
@@ -104,13 +106,14 @@ func play_level_music(district_id: int, mission_mode: int, advance_rotation: boo
 
 
 func play_music(track_id: int) -> void:
-	if _current_track == track_id and _music_player.playing and not _muted:
+	if _current_track == track_id and _music_player != null and _music_player.playing and not _muted:
 		return
 	var stream := get_track_stream(track_id)
 	if stream == null:
 		return
-	if _current_track != track_id and _music_player != null:
+	if _music_player != null:
 		_music_player.stop()
+		_music_player.stream = null
 	_current_track = track_id
 	_music_player.stream = stream
 	_music_player.stream_paused = false
@@ -125,6 +128,7 @@ func stop_music() -> void:
 	_paused_by_focus = false
 	if _music_player != null:
 		_music_player.stop()
+		_music_player.stream = null
 
 
 func play_sfx(track_id: int) -> void:
@@ -135,6 +139,7 @@ func play_sfx(track_id: int) -> void:
 		return
 	var player := _sfx_pool[_sfx_cursor]
 	_sfx_cursor = (_sfx_cursor + 1) % _sfx_pool.size()
+	player.stop()
 	player.stream = stream
 	player.volume_db = linear_to_db(maxf(_sfx_volume, 0.0001))
 	player.play()

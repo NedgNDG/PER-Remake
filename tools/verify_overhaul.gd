@@ -12,6 +12,12 @@ func _check(cond: bool, msg: String) -> void:
 
 
 func _ready() -> void:
+	# Isolate SaveManager so verification NEVER touches the user's real user://saves.json!
+	var orig_save_path := SaveManager.save_path
+	var tmp_save_path := "user://_verify_overhaul_tmp.json"
+	SaveManager.save_path = tmp_save_path
+	SaveManager.reset_defaults()
+
 	# 1. Verify I_a1_i physics tables & bold font loaded cleanly
 	_check(AssetDb.i_a1_i_flat.size() >= 144 * 14, "I_a1_i flat table loaded (%d)" % AssetDb.i_a1_i_flat.size())
 	_check(AssetDb.sin_lut_1024.size() == 512, "sin_lut_1024 loaded (%d)" % AssetDb.sin_lut_1024.size())
@@ -617,13 +623,18 @@ func _ready() -> void:
 		_check(ghost_node.z_index == 0, "GhostSkeleton default z_index == 0 (in front of background)")
 		_check(ghost_node.get_index() > lvl_node.get_index() and ghost_node.get_index() < player_node.get_index(), "GhostSkeleton sits between LevelRenderer and Runner")
 		var grec := GhostRecorder.new()
+		grec.ghosts_path = "user://_verify_overhaul_ghosts_tmp.json"
 		grec.start_recording()
 		sim.set_character(1)
 		grec.record_step(0.05, sim)
 		grec.record_step(0.05, sim)
 		grec.finish_recording(0, 0, true)
-		var applied := grec.apply_to_skeleton(ghost_node, 0, 0, 0.05)
-		_check(applied and ghost_node.visible and ghost_node.z_index == 0 and ghost_node.character_id == 1, "GhostRecorder keeps z_index==0 and preserves character_id")
+		var grec2 := GhostRecorder.new()
+		grec2.ghosts_path = grec.ghosts_path
+		var g_loaded := grec2.load_from_disk()
+		var applied := grec2.apply_to_skeleton(ghost_node, 0, 0, 0.05)
+		_check(g_loaded and applied and ghost_node.visible and ghost_node.z_index == 0 and ghost_node.character_id == 1, "GhostRecorder persists to disk, keeps z_index==0 and preserves character_id")
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(grec.ghosts_path))
 
 		# 16. Regression checks: quit_on_go_back disabled, retry restores controls, pause button resets press state, RU names
 		_check(not get_tree().is_quit_on_go_back(), "SceneTree quit_on_go_back is disabled on main.tscn")
@@ -651,9 +662,27 @@ func _ready() -> void:
 		_check(LocaleManager.tr_id(114).contains("Биг Ди") and not LocaleManager.tr_id(114).contains("Больш"), "RU id 114 uses 'Биг Ди' only")
 		_check(not LocaleManager.tr_id(130).contains("(Playman)") and not LocaleManager.tr_id(131).contains("(Blaise)"), "RU bios 130/131 have no English names in parentheses")
 
+		# 17. Save/reload persistence regression test (isolated temp file!)
+		SaveManager.reset_defaults()
+		SaveManager.set_setting("selected_character", 1, false)
+		SaveManager.set_record((0 * 5 + 0) * 2, "Блейз", 1, 1500)
+		SaveManager.set_record((0 * 5 + 0) * 2 + 1, "Блейз", 1, -12340)
+		SaveManager.set_record((0 * 5 + 1) * 2, "Блейз", 1, 1900)
+		SaveManager.set_record((0 * 5 + 2) * 2, "Блейз", 1, 4200)
+		SaveManager.set_record((0 * 5 + 3) * 2, "Блейз", 1, 3100)
+		var save_ok := SaveManager.save()
+		SaveManager.reset_defaults()
+		var load_ok := SaveManager.load_saves()
+		_check(save_ok and load_ok and SaveManager.get_completed_missions_count() == 4 and SaveManager.is_district_unlocked(1), "SaveManager atomic save/reload preserves 4 missions & unlocks District 1")
+		_check(int(SaveManager.get_setting("selected_character", 0)) == 1 and int(SaveManager.get_record(0).get("value", 0)) == 1500 and int(SaveManager.get_record(1).get("value", 0)) == -12340, "SaveManager reload preserves character, score & time records")
+
 		main_inst.queue_free()
 
 	sim.queue_free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save_path + ".tmp"))
+	SaveManager.save_path = orig_save_path
+	SaveManager._initialized = false
 	await get_tree().process_frame
 	if failures.is_empty():
 		print("=== OVERHAUL VERIFICATION: ALL PASSED ===")

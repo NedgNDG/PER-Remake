@@ -104,6 +104,7 @@ func _ready() -> void:
 
 	_cam.set_zoom_preset(str(SaveManager.get_setting("camera_zoom", "normal")))
 	_sky.time_of_day = str(SaveManager.get_setting("time_of_day", "auto"))
+	_ghost_rec.load_from_disk()
 
 	var args := OS.get_cmdline_user_args()
 	var win_w := 0

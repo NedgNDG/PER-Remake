@@ -10,12 +10,27 @@ const RECORD_COUNT := 120
 var save_path: String = DEFAULT_SAVE_PATH
 var settings: Dictionary = {}
 var records: Array[Dictionary] = []
+var _initialized: bool = false
 
 
 func _ready() -> void:
 	reset_defaults()
-	load_saves()
+	if not load_saves():
+		_try_import_legacy_user_saves()
 	apply_runtime_settings()
+	_initialized = true
+
+
+func _notification(what: int) -> void:
+	if not _initialized or save_path != DEFAULT_SAVE_PATH:
+		return
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		save()
+
+
+func _exit_tree() -> void:
+	if _initialized and save_path == DEFAULT_SAVE_PATH:
+		save()
 
 
 func reset_defaults() -> void:
@@ -80,29 +95,55 @@ func apply_single_setting(key: String, value: Variant) -> void:
 			Engine.max_fps = maxf(0.0, float(lim)) as int
 
 
-func load_saves() -> bool:
-	if not FileAccess.file_exists(save_path):
+func _parse_save_file(path: String) -> bool:
+	if not FileAccess.file_exists(path):
 		return false
-	var f := FileAccess.open(save_path, FileAccess.READ)
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return false
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	var raw_txt := f.get_as_text()
+	f.close()
+	var parsed: Variant = JSON.parse_string(raw_txt)
 	if not (parsed is Dictionary):
 		return false
 	var root: Dictionary = parsed
-	var loaded_settings: Dictionary = root.get("settings", {})
-	for k in loaded_settings.keys():
-		settings[str(k)] = loaded_settings[k]
-	var loaded_records: Array = root.get("records", [])
-	for i in range(mini(loaded_records.size(), RECORD_COUNT)):
-		var item: Variant = loaded_records[i]
-		if item is Dictionary:
-			records[i] = {
-				"name": str(item.get("name", "")),
-				"flags": int(item.get("flags", 0)),
-				"value": int(item.get("value", 0)),
-			}
+	var loaded_settings: Variant = root.get("settings", {})
+	if loaded_settings is Dictionary:
+		for k in (loaded_settings as Dictionary).keys():
+			settings[str(k)] = (loaded_settings as Dictionary)[k]
+	var loaded_records: Variant = root.get("records", [])
+	if loaded_records is Array:
+		var arr: Array = loaded_records
+		for i in range(mini(arr.size(), RECORD_COUNT)):
+			var item: Variant = arr[i]
+			if item is Dictionary:
+				records[i] = {
+					"name": str(item.get("name", "")),
+					"flags": int(item.get("flags", 0)),
+					"value": int(item.get("value", 0)),
+				}
 	return true
+
+
+func load_saves() -> bool:
+	if _parse_save_file(save_path):
+		return true
+	# Crash-recovery fallback if an atomic .tmp write was interrupted
+	if _parse_save_file(save_path + ".tmp"):
+		save()
+		return true
+	return false
+
+
+func _try_import_legacy_user_saves() -> void:
+	if save_path != DEFAULT_SAVE_PATH:
+		return
+	var cur_dir := ProjectSettings.globalize_path("user://").rstrip("/\\")
+	var legacy_path := cur_dir.get_base_dir().path_join("Playman Extreme Running/saves.json")
+	if not FileAccess.file_exists(legacy_path):
+		return
+	if _parse_save_file(legacy_path) and get_completed_missions_count() > 0:
+		save()
 
 
 func save() -> bool:
@@ -112,11 +153,38 @@ func save() -> bool:
 		"settings": settings,
 		"records": records,
 	}
-	var f := FileAccess.open(save_path, FileAccess.WRITE)
-	if f == null:
+	var json_text := JSON.stringify(payload, "  ")
+	var abs_dst := ProjectSettings.globalize_path(save_path)
+	var parent_dir := abs_dst.get_base_dir()
+	if not parent_dir.is_empty():
+		DirAccess.make_dir_recursive_absolute(parent_dir)
+
+	var tmp_path := save_path + ".tmp"
+	var abs_tmp := ProjectSettings.globalize_path(tmp_path)
+	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(json_text)
+		f.flush()
+		f.close()
+		if DirAccess.rename_absolute(abs_tmp, abs_dst) == OK:
+			return true
+		# Windows fallback if destination is temporarily held or rename refuses overwrite
+		var f_direct := FileAccess.open(save_path, FileAccess.WRITE)
+		if f_direct != null:
+			f_direct.store_string(json_text)
+			f_direct.flush()
+			f_direct.close()
+			DirAccess.remove_absolute(abs_tmp)
+			return true
+		DirAccess.remove_absolute(abs_tmp)
+
+	var f2 := FileAccess.open(save_path, FileAccess.WRITE)
+	if f2 == null:
 		push_error("SaveManager: cannot write " + save_path)
 		return false
-	f.store_string(JSON.stringify(payload, "  "))
+	f2.store_string(json_text)
+	f2.flush()
+	f2.close()
 	return true
 
 

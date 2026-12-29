@@ -4,7 +4,9 @@ extends RefCounted
 ## Records and replays best-run ghost trajectories from PlaymanSim.
 
 const SAMPLE_INTERVAL := 1.0 / 30.0
+const DEFAULT_GHOSTS_PATH := "user://ghosts.json"
 
+var ghosts_path: String = DEFAULT_GHOSTS_PATH
 var recording: bool = false
 var _elapsed: float = 0.0
 var _sample_accum: float = 0.0
@@ -32,13 +34,13 @@ func record_step(delta: float, sim: PlaymanSim) -> void:
 		var pose_a := int(AssetDb.h_a1_s[(sim.anim.f % maxi(1, sim.anim.e)) + sim.anim.g]) if (sim.anim.f >= 0 and sim.anim.g >= 0) else 0
 		var pose_b := int(AssetDb.h_a1_s[(sim.anim.b_i % maxi(1, sim.anim.a_i)) + sim.anim.c_i]) if (sim.anim.a_i > 0 and sim.anim.c_i >= 0) else 0
 		_current_frames.append({
-			"t": _elapsed,
-			"x": sim.position.x,
-			"y": sim.position.y,
+			"t": snappedf(_elapsed, 0.001),
+			"x": snappedf(sim.position.x, 0.1),
+			"y": snappedf(sim.position.y, 0.1),
 			"f": sim.ent.b_z,
 			"a": pose_a,
 			"b": pose_b,
-			"w": clampf(float(sim.anim.j) / 256.0, 0.0, 1.0),
+			"w": snappedf(clampf(float(sim.anim.j) / 256.0, 0.0, 1.0), 0.01),
 		})
 
 
@@ -49,9 +51,66 @@ func finish_recording(district_id: int, mission_idx: int, won: bool) -> bool:
 	var key := "%d:%d" % [district_id, mission_idx]
 	var prev: Dictionary = _best_by_key.get(key, {})
 	if prev.is_empty() or _elapsed < float(prev.get("time_sec", INF)):
-		_best_by_key[key] = {"time_sec": _elapsed, "char_id": _current_char_id, "frames": _current_frames.duplicate(true)}
+		_best_by_key[key] = {"time_sec": snappedf(_elapsed, 0.001), "char_id": _current_char_id, "frames": _current_frames.duplicate(true)}
+		if not ghosts_path.is_empty():
+			save_to_disk()
 		return true
 	return false
+
+
+func load_from_disk() -> bool:
+	if ghosts_path.is_empty() or not FileAccess.file_exists(ghosts_path):
+		return false
+	var f := FileAccess.open(ghosts_path, FileAccess.READ)
+	if f == null:
+		return false
+	var raw_txt := f.get_as_text()
+	f.close()
+	var parsed: Variant = JSON.parse_string(raw_txt)
+	if not (parsed is Dictionary):
+		return false
+	var root: Dictionary = parsed
+	var data_v: Variant = root.get("ghosts", root)
+	if not (data_v is Dictionary):
+		return false
+	_best_by_key.clear()
+	for k in (data_v as Dictionary).keys():
+		var entry: Variant = (data_v as Dictionary)[k]
+		if entry is Dictionary and (entry as Dictionary).get("frames", []) is Array:
+			_best_by_key[str(k)] = {
+				"time_sec": float((entry as Dictionary).get("time_sec", 0.0)),
+				"char_id": int((entry as Dictionary).get("char_id", 0)),
+				"frames": (entry as Dictionary).get("frames", []),
+			}
+	return true
+
+
+func save_to_disk() -> bool:
+	if ghosts_path.is_empty():
+		return false
+	var payload := {"format": "playman_ghosts_v1", "ghosts": _best_by_key}
+	var json_text := JSON.stringify(payload)
+	var abs_dst := ProjectSettings.globalize_path(ghosts_path)
+	var parent_dir := abs_dst.get_base_dir()
+	if not parent_dir.is_empty():
+		DirAccess.make_dir_recursive_absolute(parent_dir)
+	var tmp_path := ghosts_path + ".tmp"
+	var abs_tmp := ProjectSettings.globalize_path(tmp_path)
+	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(json_text)
+		f.flush()
+		f.close()
+		if DirAccess.rename_absolute(abs_tmp, abs_dst) == OK:
+			return true
+		DirAccess.remove_absolute(abs_tmp)
+	var f2 := FileAccess.open(ghosts_path, FileAccess.WRITE)
+	if f2 == null:
+		return false
+	f2.store_string(json_text)
+	f2.flush()
+	f2.close()
+	return true
 
 
 func has_ghost(district_id: int, mission_idx: int) -> bool:

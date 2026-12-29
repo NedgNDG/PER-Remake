@@ -17,9 +17,13 @@ import struct
 import subprocess
 import sys
 import tempfile
+import urllib.request
 import zipfile
 from pathlib import Path
 from typing import List
+
+FLUIDSYNTH_URL = "https://github.com/FluidSynth/fluidsynth/releases/download/v2.6.4/fluidsynth-v2.6.4-win10-x64-cpp11.zip"
+FLUIDSYNTH_FILES = ("fluidsynth.exe", "libfluidsynth-3.dll", "sndfile.dll")
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
@@ -201,6 +205,31 @@ def audit_shell_apk(apk_path: Path) -> None:
     print(f"[audit] shell_android.apk OK ({len(names)} clean entries, 0 copyrighted assets)")
 
 
+def ensure_fluidsynth_runtime() -> List[Path]:
+    fs_root = PROJECT_ROOT / "builds" / "_fluidsynth"
+    fs_root.mkdir(parents=True, exist_ok=True)
+    found_exe = next(fs_root.rglob("fluidsynth.exe"), None)
+    if found_exe is None:
+        zpath = fs_root / "fluidsynth-v2.6.4-win10-x64-cpp11.zip"
+        if not zpath.is_file():
+            print(f"[audio] Downloading FluidSynth v2.6.4 from {FLUIDSYNTH_URL}...")
+            urllib.request.urlretrieve(FLUIDSYNTH_URL, zpath)
+        with zipfile.ZipFile(zpath, "r") as zf:
+            zf.extractall(fs_root)
+        found_exe = next(fs_root.rglob("fluidsynth.exe"), None)
+    if found_exe is None:
+        raise RuntimeError(f"fluidsynth.exe not found in {fs_root}")
+    bin_dir = found_exe.parent
+    files: List[Path] = []
+    for name in FLUIDSYNTH_FILES:
+        p = bin_dir / name
+        if not p.is_file():
+            raise RuntimeError(f"Missing FluidSynth runtime file: {p}")
+        files.append(p)
+    print(f"[audio] Bundling FluidSynth v2.6.4 runtime ({sum(f.stat().st_size for f in files) / 1e6:.2f} MB uncompressed)")
+    return files
+
+
 def main() -> int:
     reuse_shells = "--reuse-shells" in sys.argv
     shells_dir = PROJECT_ROOT / "builds" / "_shells"
@@ -284,10 +313,15 @@ def main() -> int:
             f"shell_android.apk: {and_apk.stat().st_size / 1e6:.2f} MB"
         )
 
+        fs_files = ensure_fluidsynth_runtime()
+
         # Run PyInstaller --onefile --windowed
         print("[pyinstaller] Building PlaymanExtremeRunningRemake_Installer.exe...")
         pyi_work = td_path / "pyi_work"
         pyi_spec = td_path / "pyi_spec"
+        fs_add_data: List[str] = []
+        for fpath in fs_files:
+            fs_add_data.extend(["--add-data", f"{fpath};fluidsynth"])
         cmd = [
             sys.executable,
             "-m",
@@ -314,6 +348,7 @@ def main() -> int:
             f"{win_pck_xz};shells",
             "--add-data",
             f"{and_apk};shells",
+            *fs_add_data,
             "--collect-data",
             "_soundfile_data",
             "--hidden-import",

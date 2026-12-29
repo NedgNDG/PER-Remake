@@ -1,6 +1,10 @@
 extends Node
 
 func _ready() -> void:
+	var orig_save_path := SaveManager.save_path
+	var tmp_save_path := "user://_verify_stage6_tmp.json"
+	SaveManager.save_path = tmp_save_path
+	SaveManager.reset_defaults()
 	var errors: Array[String] = []
 
 	# 1. MenuRoot opens all 11 screens cleanly & responds to RU <-> EN switch
@@ -77,13 +81,13 @@ func _ready() -> void:
 
 	# 6. Backup export/import roundtrip check
 	var bk := SaveManager.export_backup_json()
-	var old_path := SaveManager.save_path
-	SaveManager.save_path = "user://_stage6_test_saves.json"
 	var res := SaveManager.import_backup_json(bk)
 	if not bool(res.get("ok", false)):
 		errors.append("Backup roundtrip failed: " + str(res))
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveManager.save_path))
-	SaveManager.save_path = old_path
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save_path + ".tmp"))
+	SaveManager.save_path = orig_save_path
+	SaveManager._initialized = false
 	print("[Backup] Godot JSON export/import roundtrip OK")
 
 	if errors.is_empty():

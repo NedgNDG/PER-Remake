@@ -10,8 +10,12 @@ Falls back to a clean procedural NumPy synth if gm.dls is unavailable.
 from __future__ import annotations
 
 import os
+import shutil
 import struct
-from dataclasses import dataclass
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -21,6 +25,79 @@ import soundfile as sf
 SAMPLE_RATE = 32000
 GM_DLS_PATH = Path(r"C:\Windows\System32\drivers\gm.dls")
 SFX_TRACKS = {1, 2, 3}
+
+
+def find_fluidsynth() -> Optional[Path]:
+    """Locate bundled or installed FluidSynth executable."""
+    candidates: List[Path] = []
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        candidates.append(Path(sys._MEIPASS) / "fluidsynth" / "fluidsynth.exe")
+    dev_root = Path(__file__).resolve().parent.parent / "builds" / "_fluidsynth"
+    if dev_root.is_dir():
+        candidates.append(dev_root / "bin" / "fluidsynth.exe")
+        for found in sorted(dev_root.rglob("fluidsynth.exe")):
+            candidates.append(found)
+    for c in candidates:
+        if c.is_file():
+            return c
+    which = shutil.which("fluidsynth")
+    return Path(which) if which else None
+
+
+def _render_track_fluidsynth(
+    fs_exe: Path,
+    dls_path: Path,
+    midi_bytes: bytes,
+    is_sfx: bool,
+    work_dir: Path,
+    idx: int,
+) -> np.ndarray:
+    seq_sec, _ = parse_midi_notes(midi_bytes)
+    mid_p = work_dir / f"track_{idx:02d}.mid"
+    wav_p = work_dir / f"track_{idx:02d}.wav"
+    mid_p.write_bytes(midi_bytes)
+
+    cmd = [
+        str(fs_exe),
+        "-ni",
+        "-q",
+        "-F",
+        str(wav_p),
+        "-r",
+        str(SAMPLE_RATE),
+        "-g",
+        "0.5",
+        "-o",
+        "synth.polyphony=64",
+        "-o",
+        "audio.file.type=wav",
+        "-o",
+        "audio.file.format=float",
+        str(dls_path),
+        str(mid_p),
+    ]
+    run_kw = {"capture_output": True, "text": True}
+    if os.name == "nt":
+        run_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    res = subprocess.run(cmd, **run_kw)
+    if res.returncode != 0 or not wav_p.is_file():
+        raise RuntimeError(f"FluidSynth failed on track {idx:02d} (rc={res.returncode}): {res.stderr.strip()}")
+
+    stereo, _sr = sf.read(str(wav_p), dtype="float32", always_2d=True)
+    if stereo.shape[1] == 1:
+        stereo = np.repeat(stereo, 2, axis=1)
+    elif stereo.shape[1] > 2:
+        stereo = stereo[:, :2]
+
+    if not is_sfx:
+        want_frames = max(int(SAMPLE_RATE * 0.2), int(round(seq_sec * SAMPLE_RATE)))
+        if stereo.shape[0] > want_frames:
+            stereo = stereo[:want_frames]
+        elif stereo.shape[0] < want_frames:
+            pad = np.zeros((want_frames - stereo.shape[0], 2), dtype=np.float32)
+            stereo = np.vstack([stereo, pad])
+
+    return _trim_and_normalize(stereo, is_sfx)
 
 
 # ---------------------------------------------------------------------------
@@ -203,6 +280,7 @@ class NoteEvent:
     ch_vol: float
     ch_pan: float
     bends: List[Tuple[float, float]]  # (time_sec, semitones)
+    vol_curve: List[Tuple[float, float]] = field(default_factory=list)  # (time_sec, linear vol*expr)
 
 
 def parse_midi_notes(midi_bytes: bytes) -> Tuple[float, List[NoteEvent]]:
@@ -281,6 +359,7 @@ def parse_midi_notes(midi_bytes: bytes) -> Tuple[float, List[NoteEvent]]:
 
     ch_prog = [0] * 16
     ch_vol = [100.0 / 127.0] * 16
+    ch_expr = [1.0] * 16
     ch_pan = [0.5] * 16
     ch_rpn_msb = [127] * 16
     ch_rpn_lsb = [127] * 16
@@ -303,8 +382,26 @@ def parse_midi_notes(midi_bytes: bytes) -> Tuple[float, List[NoteEvent]]:
             ch, cc, val = payload
             if cc == 7:
                 ch_vol[ch] = val / 127.0
+                eff = ch_vol[ch] * ch_expr[ch]
+                for (ac, _an), stack in active.items():
+                    if ac == ch:
+                        for ne in stack:
+                            ne.vol_curve.append((cur_sec, eff))
+            elif cc == 11:
+                ch_expr[ch] = val / 127.0
+                eff = ch_vol[ch] * ch_expr[ch]
+                for (ac, _an), stack in active.items():
+                    if ac == ch:
+                        for ne in stack:
+                            ne.vol_curve.append((cur_sec, eff))
             elif cc == 10:
                 ch_pan[ch] = val / 127.0
+            elif cc in (120, 123):
+                for (ac, an) in list(active.keys()):
+                    if ac == ch:
+                        for ne in active.pop((ac, an), []):
+                            ne.end_sec = max(ne.start_sec + 0.01, cur_sec)
+                            notes.append(ne)
             elif cc == 101:
                 ch_rpn_msb[ch] = val
             elif cc == 100:
@@ -323,6 +420,7 @@ def parse_midi_notes(midi_bytes: bytes) -> Tuple[float, List[NoteEvent]]:
                         ne.bends.append((cur_sec, semi))
         elif kind == "on":
             ch, note, vel = payload
+            eff = ch_vol[ch] * ch_expr[ch]
             ne = NoteEvent(
                 start_sec=cur_sec,
                 end_sec=cur_sec,
@@ -330,9 +428,10 @@ def parse_midi_notes(midi_bytes: bytes) -> Tuple[float, List[NoteEvent]]:
                 prog=ch_prog[ch],
                 note=note,
                 vel=vel,
-                ch_vol=ch_vol[ch],
+                ch_vol=eff,
                 ch_pan=ch_pan[ch],
                 bends=[(cur_sec, ch_bend_semi[ch])],
+                vol_curve=[(cur_sec, eff)],
             )
             active.setdefault((ch, note), []).append(ne)
         elif kind == "off":
@@ -437,9 +536,9 @@ def render_midi_to_stereo(
         if n <= 1:
             continue
 
-        # Velocity & channel gain (balanced to match Gervill output levels)
-        vel_gain = (ne.vel / 127.0) ** 1.4
-        amp = vel_gain * ne.ch_vol * 0.40
+        # Velocity & channel gain (GM squared curves + dynamic CC 7 / CC 11 automation)
+        vel_gain = (ne.vel / 127.0) ** 2.0
+        amp = vel_gain * 0.45
         pan_l = float(np.cos(ne.ch_pan * np.pi * 0.5))
         pan_r = float(np.sin(ne.ch_pan * np.pi * 0.5))
 
@@ -511,7 +610,14 @@ def render_midi_to_stereo(
             fade = min(n, int(0.015 * SAMPLE_RATE))
             sig[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
 
-        sig *= amp
+        if len(ne.vol_curve) > 1:
+            vt = np.array([v[0] - ne.start_sec for v in ne.vol_curve], dtype=np.float64)
+            vv = np.array([v[1] for v in ne.vol_curve], dtype=np.float64)
+            t_v = np.arange(n, dtype=np.float64) / SAMPLE_RATE
+            v_arr = np.interp(t_v, vt, vv).astype(np.float32)
+            sig *= (v_arr * v_arr) * amp
+        else:
+            sig *= (ne.ch_vol * ne.ch_vol) * amp
         stereo[start_i:end_i, 0] += sig * pan_l
         stereo[start_i:end_i, 1] += sig * pan_r
 
@@ -528,37 +634,58 @@ def render_all_tracks_to_ogg(
     audio_out.mkdir(parents=True, exist_ok=True)
     offsets = list(d_i[4:21]) + [len(s_data)]
 
+    fs_exe = find_fluidsynth()
+    use_fluidsynth = fs_exe is not None and GM_DLS_PATH.is_file()
     soundbank: Optional[DlsSoundbank] = None
-    if os.name == "nt" and GM_DLS_PATH.is_file():
+
+    if use_fluidsynth:
+        log_cb(f"[audio] Using FluidSynth ({fs_exe.name}) + Windows GM DLS ({GM_DLS_PATH.name})")
+    elif os.name == "nt" and GM_DLS_PATH.is_file():
         try:
             soundbank = DlsSoundbank(GM_DLS_PATH)
-            log_cb(f"[audio] Loaded Windows GM soundbank ({len(soundbank.waves)} waves, {len(soundbank.melodic)} instruments)")
+            log_cb(f"[audio] FluidSynth unavailable; using NumPy DLS fallback ({len(soundbank.waves)} waves)")
         except Exception as exc:
             log_cb(f"[audio] Warning: gm.dls failed ({exc}); using procedural fallback synth.")
     else:
         log_cb("[audio] gm.dls not found; using procedural fallback synth.")
 
-    for idx in range(17):
-        midi_bytes = s_data[offsets[idx] : offsets[idx + 1]]
-        is_sfx = idx in SFX_TRACKS
-        stereo = render_midi_to_stereo(midi_bytes, soundbank, is_sfx)
-        ogg_path = audio_out / f"track_{idx:02d}.ogg"
-        # Write in 16k-frame chunks to avoid libsndfile Vorbis single-shot buffer crash on long tracks
-        with sf.SoundFile(
-            str(ogg_path),
-            mode="w",
-            samplerate=SAMPLE_RATE,
-            channels=2,
-            format="OGG",
-            subtype="VORBIS",
-        ) as out_f:
-            chunk = 16384
-            for pos in range(0, stereo.shape[0], chunk):
-                out_f.write(stereo[pos : pos + chunk])
-        if not ogg_path.is_file() or ogg_path.stat().st_size <= 1000:
-            raise RuntimeError(f"Generated OGG invalid or too small: {ogg_path}")
-        if progress_cb:
-            progress_cb(idx + 1, 17)
+    with tempfile.TemporaryDirectory(prefix="playman_fs_") as fs_td:
+        fs_dir = Path(fs_td)
+        for idx in range(17):
+            midi_bytes = s_data[offsets[idx] : offsets[idx + 1]]
+            is_sfx = idx in SFX_TRACKS
+            if use_fluidsynth and fs_exe is not None:
+                try:
+                    stereo = _render_track_fluidsynth(fs_exe, GM_DLS_PATH, midi_bytes, is_sfx, fs_dir, idx)
+                except Exception as exc:
+                    log_cb(f"[audio] FluidSynth fallback on track_{idx:02d}: {exc}")
+                    if soundbank is None and GM_DLS_PATH.is_file():
+                        try:
+                            soundbank = DlsSoundbank(GM_DLS_PATH)
+                        except Exception:
+                            soundbank = None
+                    stereo = render_midi_to_stereo(midi_bytes, soundbank, is_sfx)
+            else:
+                stereo = render_midi_to_stereo(midi_bytes, soundbank, is_sfx)
 
-    log_cb(f"[audio] Synthesized 17 OGG Vorbis tracks to {audio_out}")
+            ogg_path = audio_out / f"track_{idx:02d}.ogg"
+            # Write in 16k-frame chunks to avoid libsndfile Vorbis single-shot buffer crash on long tracks
+            with sf.SoundFile(
+                str(ogg_path),
+                mode="w",
+                samplerate=SAMPLE_RATE,
+                channels=2,
+                format="OGG",
+                subtype="VORBIS",
+            ) as out_f:
+                chunk = 16384
+                for pos in range(0, stereo.shape[0], chunk):
+                    out_f.write(stereo[pos : pos + chunk])
+            if not ogg_path.is_file() or ogg_path.stat().st_size <= 1000:
+                raise RuntimeError(f"Generated OGG invalid or too small: {ogg_path}")
+            if progress_cb:
+                progress_cb(idx + 1, 17)
+
+    backend = "FluidSynth + gm.dls" if use_fluidsynth else ("NumPy DLS" if soundbank else "procedural")
+    log_cb(f"[audio] Synthesized 17 OGG Vorbis tracks ({backend}) to {audio_out}")
     return 17
