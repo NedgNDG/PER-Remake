@@ -11,13 +11,12 @@ A cross-platform **Godot 4.8** remake of **Playman Extreme Running** for **Windo
 ## Features
 
 - **Authentic 144-state parkour physics** faithfully ported from the original `GameEngine.java`, with smooth **60–240 FPS** position and pose interpolation.
-- **Full content parity:** all **12 districts**, **45 missions**, **10 characters**, continuous wall/ladder/pole scoring with live HUD counter, and authentic `FLOW` multiplier tiers.
+- **Full content parity:** all **12 districts**, **45 missions**, and **10 characters**.
 - **Local multiplayer (2–8 players)** with custom names, character picker, mission filter, and 3-tab results tables (Time / Score / Overall).
-- **Original presentation:** 13-second startup intro (toggleable in Options), dialogue camera pans, course preview flythrough in Sprint, hint arrows, and exact finish-sign hitbox.
-- **Modern controls:** keyboard, gamepad, and **4 redesigned touch layouts** (`buttons`, `left_handed`, `dpad`, `swipes`) with scale/opacity sliders and Android Back-button handling.
+- **Modern controls:** keyboard, gamepad, and **4 redesigned touch layouts** (`buttons`, `left_handed`, `dpad`, `swipes`) with scale/opacity sliders.
 - **Persistent atomic saves & ghosts:** records, settings, unlocked districts, and best-run ghosts saved to disk (`saves.json` / `ghosts.json`), plus JSON backup export/import.
 - **External JSON locales:** `en` and `ru` out of the box (`assets/locales/`), decoupled from the JAR's language file.
-- **Coexists with the classic Java port:** Android package ID is `com.playman.extremerunning.godot`.
+- **Android Package ID:** `com.playman.extremerunning.godot`.
 
 ---
 
