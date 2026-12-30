@@ -284,6 +284,9 @@ func _complete_mission(won: bool, title_id: int, hint_id: int) -> void:
 	var beat_rival := (mode == Mode.SPRINT and won and (rival_finished_ms < 0 or elapsed_ms <= rival_finished_ms))
 
 	var unlocked_district_id := -1
+	var trigger_ending := false
+	var has_next := false
+	var mcount: int = (district_data.get("missions", []) as Array).size()
 	if won and not is_multiplayer and SaveManager != null:
 		var prev_done := SaveManager.get_completed_missions_count()
 		var base_idx := (district_id * 5 + mission_index) * 2
@@ -308,6 +311,21 @@ func _complete_mission(won: bool, title_id: int, hint_id: int) -> void:
 					unlocked_district_id = d
 					break
 
+		var all_done := SaveManager.are_all_missions_completed()
+		var ending_seen := bool(SaveManager.get_setting("ending_seen", false))
+		var is_last_mission := (district_id == AssetDb.get_district_count() - 1 and mission_index + 1 >= mcount)
+		trigger_ending = all_done and (not ending_seen or is_last_mission)
+		if all_done and not ending_seen:
+			SaveManager.set_setting("ending_seen", true, true)
+
+	if won and not is_multiplayer:
+		if mission_index + 1 < mcount:
+			has_next = true
+		elif district_id + 1 < AssetDb.get_district_count():
+			has_next = (SaveManager != null and SaveManager.is_district_unlocked(district_id + 1)) or (SaveManager != null and bool(SaveManager.get_setting("unlock_all", false)))
+		else:
+			has_next = false
+
 	_pending_result = {
 		"won": won,
 		"title_id": title_id,
@@ -319,6 +337,8 @@ func _complete_mission(won: bool, title_id: int, hint_id: int) -> void:
 		"new_score_record": new_score_rec,
 		"new_time_record": new_time_rec,
 		"unlocked_district_id": unlocked_district_id,
+		"has_next": has_next,
+		"trigger_ending": trigger_ending,
 		"district_id": district_id,
 		"mission_index": mission_index,
 		"mode": mode,

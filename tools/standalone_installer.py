@@ -51,6 +51,7 @@ from extract_from_jar import (  # noqa: E402
     write_png_rgba,
 )
 from make_icon import (  # noqa: E402
+    build_android_icon_webps,
     downsample_box,
     encode_png_rgba,
     read_png_rgba,
@@ -382,7 +383,8 @@ def _extract_jar_assets_to_dict(
         write_ico(str(ico_path), entries)
         ico_bytes = ico_path.read_bytes()
         extra_files["assets/icon.png"] = master_png
-        log_cb("[icon] Generated Playman icon (icon.png + multi-size icon.ico)")
+        android_icons = build_android_icon_webps(sw, sh, head_px)
+        log_cb(f"[icon] Generated Playman icon (icon.png + multi-size icon.ico + {len(android_icons)} Android WebP icons)")
 
         # 8. Synthesize 17 MIDI tracks -> OGG Vorbis (pure Python + NumPy + gm.dls)
         s_data = zf.read("s")
@@ -394,7 +396,7 @@ def _extract_jar_assets_to_dict(
             fn = f"track_{idx:02d}.ogg"
             extra_files[f"assets/audio/{fn}"] = (audio_dir / fn).read_bytes()
 
-    return extra_files, ico_bytes
+    return extra_files, ico_bytes, android_icons
 
 
 # ---------------------------------------------------------------------------
@@ -446,7 +448,7 @@ def run_standalone_build(
     report(15, "Extracting assets & rendering audio...")
     log_cb("[2/4] Extracting assets from JAR & synthesizing 17 OGG tracks...")
     with tempfile.TemporaryDirectory(prefix="playman_build_") as td:
-        extra_files, ico_bytes = _extract_jar_assets_to_dict(jar_path, Path(td), log_cb, progress_cb=progress_cb)
+        extra_files, ico_bytes, android_icons = _extract_jar_assets_to_dict(jar_path, Path(td), log_cb, progress_cb=progress_cb)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     outputs: List[Dict[str, Any]] = []
@@ -469,7 +471,7 @@ def run_standalone_build(
         report(82, "Building & signing Android (.apk)...")
         log_cb("[4/4] Packing, zipaligning & signing Android APK (v1 + v2)...")
         apk_out = out_dir / APK_NAME
-        build_android_apk(shell_apk, extra_files, apk_out, log_cb=log_cb)
+        build_android_apk(shell_apk, extra_files, apk_out, log_cb=log_cb, icon_webps=android_icons)
         if not apk_out.is_file() or apk_out.stat().st_size < MIN_OUTPUT_BYTES:
             raise RuntimeError(f"Android output invalid: {apk_out}")
         sz = apk_out.stat().st_size

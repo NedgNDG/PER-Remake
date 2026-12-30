@@ -11,6 +11,7 @@ extends Control
 signal start_single_mission(district_id: int, mission_idx: int)
 signal start_multiplayer(district_id: int, mission_idx: int, players: Array)
 signal close_options_only()
+signal watch_ending_requested()
 
 const ORANGE_BG := UiTheme.ORANGE_BG
 const CONCRETE_BG := UiTheme.CONCRETE_BG
@@ -258,7 +259,7 @@ class PlaymanMenuCanvas extends Control:
 			_draw_mp_results(font, w, h)
 
 	func _main_menu_items() -> Array[String]:
-		return [
+		var items: Array[String] = [
 			LocaleManager.tr_id(22),
 			LocaleManager.tr_id(23),
 			LocaleManager.tr_id(87),
@@ -266,13 +267,17 @@ class PlaymanMenuCanvas extends Control:
 			LocaleManager.tr_id(12),
 			LocaleManager.tr_id(143),
 			LocaleManager.tr_id(142),
-			LocaleManager.tr_id(8),
 		]
+		if SaveManager != null and SaveManager.are_all_missions_completed():
+			items.append(LocaleManager.tr_id(159))
+		items.append(LocaleManager.tr_id(8))
+		return items
 
 	func _main_menu_metrics() -> Dictionary:
-		var row_h := 28.0
-		var top_y := maxf(54.0, (size.y - row_h * 8.0) * 0.5 + 8.0)
-		return {"row_h": row_h, "top_y": top_y}
+		var cnt := _main_menu_items().size()
+		var row_h := 28.0 if cnt <= 8 else 25.0
+		var top_y := maxf(54.0, (size.y - row_h * float(cnt)) * 0.5 + 8.0)
+		return {"row_h": row_h, "top_y": top_y, "count": cnt}
 
 	func _draw_main_menu(font: Font, w: float, _h: float) -> void:
 		# Exact GameEngine.ar() logos
@@ -612,7 +617,8 @@ class PlaymanMenuCanvas extends Control:
 			if screen_name == "main":
 				var met := _main_menu_metrics()
 				var idx := int(floorf((p.y - float(met["top_y"])) / float(met["row_h"])))
-				if idx >= 0 and idx < 8:
+				var cnt_m := int(met.get("count", 8))
+				if idx >= 0 and idx < cnt_m:
 					owner_menu.main_idx = idx
 					owner_menu._activate_main_item(idx)
 			elif p.y >= h - 28.0:
@@ -931,7 +937,12 @@ func _is_district_accessible(dist_id: int) -> bool:
 	return bool(SaveManager.get_setting("unlock_all", false)) or SaveManager.is_district_unlocked(dist_id)
 
 
+func _main_menu_count() -> int:
+	return 9 if (SaveManager != null and SaveManager.are_all_missions_completed()) else 8
+
+
 func _activate_main_item(idx: int) -> void:
+	var has_ending := (SaveManager != null and SaveManager.are_all_missions_completed())
 	match idx:
 		0:
 			mp_setup_mode = false
@@ -944,7 +955,14 @@ func _activate_main_item(idx: int) -> void:
 		4: open_screen("options")
 		5: open_screen("help")
 		6: open_screen("about")
-		7: get_tree().quit(0)
+		7:
+			if has_ending:
+				watch_ending_requested.emit()
+			else:
+				get_tree().quit(0)
+		8:
+			if has_ending:
+				get_tree().quit(0)
 
 
 func _step_district(delta: int) -> void:
@@ -1054,11 +1072,12 @@ func _input(event: InputEvent) -> void:
 					open_screen("main")
 				get_viewport().set_input_as_handled()
 	elif current_screen == "main":
+		var mc := _main_menu_count()
 		if kc == KEY_UP or kc == KEY_W:
-			main_idx = posmod(main_idx - 1, 8)
+			main_idx = posmod(main_idx - 1, mc)
 			get_viewport().set_input_as_handled()
 		elif kc == KEY_DOWN or kc == KEY_S:
-			main_idx = posmod(main_idx + 1, 8)
+			main_idx = posmod(main_idx + 1, mc)
 			get_viewport().set_input_as_handled()
 		elif kc == KEY_ENTER or kc == KEY_KP_ENTER or kc == KEY_SPACE:
 			_activate_main_item(main_idx)

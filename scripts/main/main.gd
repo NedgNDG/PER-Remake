@@ -29,6 +29,10 @@ var _rival_active: bool = false
 var _in_gameplay: bool = false
 var _paused: bool = false
 var _force_touch_preview: bool = false
+var _ending_active: bool = false
+var _pending_ending_trigger: bool = false
+var _ending_overlay: EndingOverlay = null
+var _ending_blaise: RunnerSkeleton = null
 
 var _district_id: int = 0
 var _mission_idx: int = 0
@@ -96,7 +100,21 @@ func _ready() -> void:
 		if _in_gameplay and _paused:
 			_pause.visible = true
 	)
+	_menu.watch_ending_requested.connect(_start_ending_cutscene)
 	_intro.finished.connect(_enter_main_menu)
+
+	_ending_overlay = EndingOverlay.new()
+	_ending_overlay.name = "EndingOverlay"
+	_ending_overlay.theme = shared_theme
+	_ending_overlay.finished.connect(_on_ending_finished)
+	$HudLayer.add_child(_ending_overlay)
+
+	_ending_blaise = (load("res://scenes/entities/runner_skeleton.tscn") as PackedScene).instantiate() as RunnerSkeleton
+	_ending_blaise.name = "EndingBlaise"
+	_ending_blaise.character_id = 1
+	_ending_blaise.facing_right = true
+	_ending_blaise.visible = false
+	$WorldView.add_child(_ending_blaise)
 
 	_rival_runner.is_bot = true
 	_rival_runner.player_controlled = false
@@ -344,6 +362,7 @@ func _start_intro() -> void:
 
 func _enter_main_menu() -> void:
 	_in_gameplay = false
+	_ending_active = false
 	_paused = false
 	_intro.visible = false
 	_hud_root.visible = false
@@ -351,6 +370,11 @@ func _enter_main_menu() -> void:
 	_pause.visible = false
 	_dialogue.hide_dialogue()
 	_results.visible = false
+	if _ending_overlay != null:
+		_ending_overlay.stop()
+	if _ending_blaise != null:
+		_ending_blaise.visible = false
+	_sky.sky_flash_alpha = 0.0
 	_cam.stop_scripted_camera()
 	_flow_hud.tour_hint_text = ""
 	_touch.refresh_visibility(false, false)
@@ -360,6 +384,59 @@ func _enter_main_menu() -> void:
 		AudioManager.play_menu_music()
 
 
+func _start_ending_cutscene() -> void:
+	_mp_active = false
+	_in_gameplay = false
+	_ending_active = true
+	_pending_ending_trigger = false
+	_paused = false
+	_intro.visible = false
+	_menu.visible = false
+	_hud_root.visible = false
+	_flow_hud.visible = false
+	_pause.visible = false
+	_dialogue.hide_dialogue()
+	_results.visible = false
+	_touch.refresh_visibility(false, false)
+	_arrow.set_target(null, _cam)
+	_vfx.clear_all()
+	_ghost_skel.visible = false
+	_mentor.visible = false
+	_rival_runner.visible = false
+	_rival_runner.active_run = false
+	_rival_active = false
+
+	_district_id = 11
+	_level.load_district(11, 0)
+	_runner.setup_level(_level.district_data, 0)
+	_runner.set_character(0)
+	_runner.reset_runner(53, 4, false)
+	_runner.set_idle_pose(0) # Playman facing left toward Blaise
+	_runner.visible = true
+
+	if _ending_blaise != null:
+		_ending_blaise.character_id = 1
+		_ending_blaise.facing_right = true
+		_ending_blaise.position = Vector2(1648.0, 160.0)
+		_ending_blaise.visible = true
+		_ending_blaise.set_clip(483, RunnerSkeleton.MODE_LOOP, 0, 13.0, false)
+
+	_cam.set_world_bounds(_level.get_world_pixel_size())
+	_cam.snap_to(EndingOverlay.START_CAM)
+	_sky.set_context(11, _level.map_height, _cam.get_screen_center_position())
+	if _capture_out.is_empty():
+		AudioManager.play_music(0)
+	_ending_overlay.start(_cam, _sky, _level.district_data)
+
+
+func _on_ending_finished() -> void:
+	_ending_active = false
+	if _ending_blaise != null:
+		_ending_blaise.visible = false
+	_sky.sky_flash_alpha = 0.0
+	_enter_main_menu()
+
+
 func _return_to_main_menu() -> void:
 	_set_paused(false)
 	_mp_active = false
@@ -367,6 +444,9 @@ func _return_to_main_menu() -> void:
 
 
 func _return_to_mission_select() -> void:
+	if _pending_ending_trigger and not _mp_active:
+		_start_ending_cutscene()
+		return
 	var was_mp := _mp_active
 	_set_paused(false)
 	_mp_active = false
@@ -614,16 +694,21 @@ func _on_results_next() -> void:
 			if _capture_out.is_empty():
 				AudioManager.play_menu_music()
 		return
+	if _pending_ending_trigger:
+		_start_ending_cutscene()
+		return
 	var mcount: int = (_level.district_data.get("missions", []) as Array).size()
 	if _mission_idx + 1 < mcount:
 		_start_gameplay(_district_id, _mission_idx + 1, true)
+	elif _district_id + 1 < AssetDb.get_district_count() and (SaveManager.is_district_unlocked(_district_id + 1) or bool(SaveManager.get_setting("unlock_all", false))):
+		_start_gameplay(_district_id + 1, 0, true)
 	else:
-		_start_gameplay((_district_id + 1) % AssetDb.get_district_count(), 0, true)
+		_return_to_mission_select()
 
 
 func request_pause_toggle() -> bool:
-	## Strictly isolated from Dialogues, Results, Menus, and Intro.
-	if not _in_gameplay or _dialogue.visible or _results.visible or _menu.visible or _intro.visible:
+	## Strictly isolated from Dialogues, Results, Menus, Ending, and Intro.
+	if not _in_gameplay or _ending_active or _dialogue.visible or _results.visible or _menu.visible or _intro.visible:
 		return false
 	_set_paused(not _paused)
 	return true
@@ -664,7 +749,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
-	if not _in_gameplay:
+	if _ending_active:
+		_sky.set_context(11, _level.map_height, _cam.get_screen_center_position())
+	elif not _in_gameplay:
 		var pan_x := 640.0 + sin(float(Time.get_ticks_msec()) * 0.00018) * 320.0
 		_cam.target_pos = _cam._clamp_target(Vector2(pan_x, 260.0))
 		_sky.set_context(_district_id, _level.map_height, _cam.get_screen_center_position())
@@ -697,6 +784,9 @@ func _process(_delta: float) -> void:
 
 func _notification(what: int) -> void:
 	if what != NOTIFICATION_WM_GO_BACK_REQUEST:
+		return
+	if _ending_active and _ending_overlay != null:
+		_ending_overlay.finish()
 		return
 	if _intro != null and _intro.visible:
 		_intro.skip()
@@ -821,6 +911,7 @@ func _on_mission_finished(result: Dictionary) -> void:
 		_mp.record_turn_result(sc, tm, dq)
 		_results.show_mp_turn_result(str(cur.get("name", "")), sc, tm, dq, _mp.current_index + 1 < _mp.players.size())
 	else:
+		_pending_ending_trigger = bool(result.get("trigger_ending", false))
 		_results.show_result(result)
 
 

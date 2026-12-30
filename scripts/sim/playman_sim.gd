@@ -2030,7 +2030,7 @@ func _d_rz(cond: int) -> bool:
 		52: return _abs_i(ent.u) > 2560
 		53: return state_timer < 300
 		54: return state_timer > 325 and state_id == 56
-		55: return _n_ri(290) == 1
+		55: return (_n_ri(290) == 1) if is_bot else (_n_ri(288) == 1)
 		56: return _abs_i(ent.v) > 6750
 		57: return _abs_i(ent.v) > 10200
 		58: return _abs_i(ent.v) > 9500
@@ -2056,7 +2056,7 @@ func _d_rz(cond: int) -> bool:
 		73: return _c_rz_tile(_n_ri(544), 2304 if ent.b_z else 4608)
 		74: return _c_rz_tile(_n_ri(129), 2304 if ent.b_z else 4608) or _c_rz_tile(_n_ri(2049), 2304 if ent.b_z else 4608)
 		75: return _c_rz_tile(_n_ri(1), 1) and _c_rz_tile(_n_ri(129), 1)
-		76: return _c_rz_tile(_n_ri(288), 1)
+		76: return _c_rz_tile(_n_ri(288), 1) if is_bot else _c_rz_tile(_n_ri(289), 1)
 		77: return ((ent.k + ent.g + ent.q) >> 10) != ((ent.k + ent.g) >> 10)
 		79: return ent.r > 0
 		80: return ent.q != 0

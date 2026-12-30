@@ -210,6 +210,20 @@ func get_completed_missions_count() -> int:
 	return done
 
 
+func are_all_missions_completed() -> bool:
+	var total := 0
+	if not AssetDb.districts_summary.is_empty():
+		for d in range(AssetDb.districts_summary.size()):
+			var mc := int(AssetDb.districts_summary[d].get("mission_count", 0))
+			for m in range(mc):
+				total += 1
+				var rec: Dictionary = records[(d * 5 + m) * 2]
+				if int(rec["flags"]) == 0:
+					return false
+		return total > 0
+	return get_completed_missions_count() >= 45
+
+
 func is_district_unlocked(dist_id: int) -> bool:
 	if dist_id < 0 or dist_id >= AssetDb.districts_summary.size():
 		return false

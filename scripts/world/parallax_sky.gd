@@ -8,6 +8,8 @@ var district_id: int = 0
 var level_height_tiles: int = 17
 var cam_px: Vector2 = Vector2.ZERO
 var time_of_day: String = "auto" # auto / day / sunset / night
+var sky_flash_color: Color = Color.TRANSPARENT
+var sky_flash_alpha: float = 0.0
 var _elapsed_ms: int = 0
 
 
@@ -58,6 +60,8 @@ func _draw() -> void:
 	var h := maxf(1.0, vp_size.y)
 	var ce := clampi(district_id / 3, 0, 3)
 	var t := _get_theme_colors(ce)
+	if sky_flash_alpha > 0.001:
+		t["sky"] = (t["sky"] as Color).lerp(sky_flash_color, clampf(sky_flash_alpha, 0.0, 1.0))
 
 	var b_d := cam_px.x * 32.0 # fixed-point equivalent (* 1024 / 32)
 	var b_e := cam_px.y * 32.0

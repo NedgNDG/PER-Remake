@@ -376,6 +376,7 @@ def build_android_apk(
     out_apk: Path,
     key_dir: Optional[Path] = None,
     log_cb: Callable[[str], None] = print,
+    icon_webps: Optional[Dict[str, bytes]] = None,
 ) -> Path:
     out_apk.parent.mkdir(parents=True, exist_ok=True)
     out_apk.parent.mkdir(parents=True, exist_ok=True)
@@ -400,6 +401,16 @@ def build_android_apk(
         # Keep PNGs & OGGs stored uncompressed for fast mmap/streaming; deflate JSONs
         ctype = zipfile.ZIP_STORED if lower.endswith((".png", ".ogg")) else zipfile.ZIP_DEFLATED
         entries_map[apk_path] = (data, ctype)
+
+    if icon_webps:
+        patched_icons = 0
+        for icon_path, webp_bytes in icon_webps.items():
+            clean_icon = icon_path.replace("\\", "/").lstrip("/")
+            if clean_icon in entries_map:
+                entries_map[clean_icon] = (webp_bytes, zipfile.ZIP_STORED)
+                patched_icons += 1
+        if patched_icons > 0:
+            log_cb(f"[android] Patched {patched_icons} Android launcher & splash icons (Playman head).")
 
     base_entries = [(k, entries_map[k][0], entries_map[k][1]) for k in sorted(entries_map.keys())]
 

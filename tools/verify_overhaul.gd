@@ -900,6 +900,7 @@ func _ready() -> void:
 			sim._enter_state(2)
 			var fwd_mask := 16 + (4 if v_right else 8)
 			var saw_target := false
+			var target_anchor_x := -1.0
 			var b_i_ok := true
 			var saw_s2_after := false
 			var follow_ticks := 0
@@ -925,6 +926,8 @@ func _ready() -> void:
 						tapped_vault_combo = true
 				sim.step_30ms(mask)
 				if sim.state_id == v_state:
+					if not saw_target:
+						target_anchor_x = sim._compute_draw_px().x
 					saw_target = true
 					if sim.ent.b_i != 2:
 						b_i_ok = false
@@ -957,6 +960,11 @@ func _ready() -> void:
 					follow_ticks += 1
 					if follow_ticks >= 10:
 						break
+			var exp_anchor_x := 1440.0 if v_right else 1472.0
+			_check(
+				saw_target and absf(target_anchor_x - exp_anchor_x) <= 2.0,
+				"%s anchors hands squarely on box (45,7) (anchor_x=%.1f, expected=%.1f)" % [v_lbl, target_anchor_x, exp_anchor_x]
+			)
 			_check(
 				saw_target and saw_s2_after and follow_ticks >= 10,
 				"%s entered S%d and returned to S2 (saw=%s, s2=%s, follow=%d, end_s=%d)" % [v_lbl, v_state, str(saw_target), str(saw_s2_after), follow_ticks, sim.state_id]
@@ -999,6 +1007,74 @@ func _ready() -> void:
 					push_error("Bottom clamp broken D%02d (%s): yb=%.2f h_px=%.2f" % [did_c, zp, yb, h_px])
 		cam_node.set_zoom_preset("normal")
 		_check(top_unlock_ok and bottom_clamp_ok, "All 12 districts allow unbounded upward camera travel while keeping bottom clamp")
+
+		# 23. Next button locked-district guard
+		SaveManager.reset_defaults()
+		main_inst._start_gameplay(0, 4, false) # D0M4 (last mission in D0), only 1 mission done -> D1 locked!
+		await get_tree().process_frame
+		mm_node._complete_mission(true, 177, -1)
+		await get_tree().process_frame
+		_check(
+			not bool(mm_node._pending_result.get("has_next", true)) and not res_node._next_btn.visible,
+			"D0M4 win with D1 locked sets has_next=false and hides Next button"
+		)
+		main_inst._on_results_next()
+		await get_tree().process_frame
+		_check(
+			not main_inst._in_gameplay and (main_inst.get_node("MenuLayer/MenuRoot") as MenuRoot).visible,
+			"Calling _on_results_next() with locked D1 returns to menu instead of entering D1"
+		)
+		# Unlock D1 (4 missions done) -> Next button appears & enters D1
+		SaveManager.set_record((0 * 5 + 0) * 2, "Плеймэн", 1, 1000)
+		SaveManager.set_record((0 * 5 + 1) * 2, "Плеймэн", 1, 1000)
+		SaveManager.set_record((0 * 5 + 2) * 2, "Плеймэн", 1, 1000)
+		main_inst._start_gameplay(0, 4, false)
+		await get_tree().process_frame
+		mm_node._complete_mission(true, 177, -1)
+		await get_tree().process_frame
+		_check(
+			bool(mm_node._pending_result.get("has_next", false)) and res_node._next_btn.visible,
+			"D0M4 win with D1 unlocked sets has_next=true and shows Next button"
+		)
+
+		# 24. Lighthouse & Fireworks ending cutscene (45/45 missions complete)
+		SaveManager.reset_defaults()
+		for d_e in range(AssetDb.districts_summary.size()):
+			var mc_e := int(AssetDb.districts_summary[d_e].get("mission_count", 0))
+			for m_e in range(mc_e):
+				if d_e == 11 and m_e == 3:
+					continue
+				SaveManager.set_record((d_e * 5 + m_e) * 2, "Плеймэн", 1, 1000)
+		_check(not SaveManager.are_all_missions_completed(), "are_all_missions_completed() == false at 44/45")
+		main_inst._start_gameplay(11, 3, false)
+		await get_tree().process_frame
+		mm_node._complete_mission(true, 177, -1)
+		await get_tree().process_frame
+		_check(
+			SaveManager.are_all_missions_completed() and bool(mm_node._pending_result.get("trigger_ending", false)) and bool(SaveManager.get_setting("ending_seen", false)),
+			"Completing 45/45 sets trigger_ending=true and persists ending_seen=true"
+		)
+		var eo := main_inst.get_node("HudLayer/EndingOverlay") as EndingOverlay
+		var eb := main_inst.get_node("WorldView/EndingBlaise") as RunnerSkeleton
+		main_inst._on_results_next()
+		await get_tree().process_frame
+		_check(
+			main_inst._ending_active and eo != null and eo.is_active() and eb != null and eb.visible and eb.get_clip_offset() == 483 and eo.get_bird_count() >= 4,
+			"Ending cutscene starts on D11 lighthouse with Blaise clip 483 & birds (birds=%d)" % (eo.get_bird_count() if eo != null else -1)
+		)
+		eo.set_preview_s(13.5)
+		await get_tree().process_frame
+		_check(
+			eo.is_trophy_panel_visible() and (eo.get_rocket_count() + eo.get_burst_count() > 0) and cam_node.position.y < 0.0,
+			"Ending at t=13.5s pans camera to sky (y=%.1f), spawns fireworks (r=%d, b=%d), shows trophy panel" % [cam_node.position.y, eo.get_rocket_count(), eo.get_burst_count()]
+		)
+		eo.finish()
+		await get_tree().process_frame
+		var mroot_end := main_inst.get_node("MenuLayer/MenuRoot") as MenuRoot
+		_check(
+			not main_inst._ending_active and mroot_end.visible and mroot_end._main_menu_count() == 9,
+			"Finishing ending returns to main menu with replay entry (count=%d)" % mroot_end._main_menu_count()
+		)
 
 		main_inst.queue_free()
 

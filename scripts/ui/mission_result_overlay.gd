@@ -198,7 +198,7 @@ func show_result(result: Dictionary) -> void:
 	_retry_btn.text = LocaleManager.tr_id(24)
 	_retry_btn.visible = true
 	_next_btn.text = LocaleManager.tr_id(147)
-	_next_btn.visible = won
+	_next_btn.visible = won and (bool(result.get("has_next", true)) or bool(result.get("trigger_ending", false)))
 	_menu_btn.text = LocaleManager.tr_extra("to_menu", "Menu")
 	_menu_btn.visible = true
 
