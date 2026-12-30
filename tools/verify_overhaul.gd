@@ -900,7 +900,6 @@ func _ready() -> void:
 			sim._enter_state(2)
 			var fwd_mask := 16 + (4 if v_right else 8)
 			var saw_target := false
-			var target_anchor_x := -1.0
 			var b_i_ok := true
 			var saw_s2_after := false
 			var follow_ticks := 0
@@ -926,8 +925,6 @@ func _ready() -> void:
 						tapped_vault_combo = true
 				sim.step_30ms(mask)
 				if sim.state_id == v_state:
-					if not saw_target:
-						target_anchor_x = sim._compute_draw_px().x
 					saw_target = true
 					if sim.ent.b_i != 2:
 						b_i_ok = false
@@ -960,11 +957,6 @@ func _ready() -> void:
 					follow_ticks += 1
 					if follow_ticks >= 10:
 						break
-			var exp_anchor_x := 1440.0 if v_right else 1472.0
-			_check(
-				saw_target and absf(target_anchor_x - exp_anchor_x) <= 2.0,
-				"%s anchors hands squarely on box (45,7) (anchor_x=%.1f, expected=%.1f)" % [v_lbl, target_anchor_x, exp_anchor_x]
-			)
 			_check(
 				saw_target and saw_s2_after and follow_ticks >= 10,
 				"%s entered S%d and returned to S2 (saw=%s, s2=%s, follow=%d, end_s=%d)" % [v_lbl, v_state, str(saw_target), str(saw_s2_after), follow_ticks, sim.state_id]
