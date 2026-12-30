@@ -252,5 +252,5 @@ jobs:
           Expand-Archive -Path $butlerZip -DestinationPath $butlerDir -Force
           Remove-Item $butlerZip -Force
           $butlerExe = Join-Path $butlerDir "butler.exe"
-          & $butlerExe push "builds/installer/PlaymanExtremeRunningRemake_Installer.zip" "$($env:ITCH_TARGET):windows-installer" --userversion "$($env:RELEASE_TAG)"
+          & $butlerExe push "builds/installer/PlaymanExtremeRunningRemake_Installer.exe" "$($env:ITCH_TARGET):windows-installer" --userversion "$($env:RELEASE_TAG)"
           if ($LASTEXITCODE -ne 0) { throw "butler push failed with exit code $LASTEXITCODE" }
