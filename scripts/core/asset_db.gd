@@ -29,6 +29,8 @@ var g_a1_i: PackedInt32Array = PackedInt32Array()
 var h_a1_i: PackedInt32Array = PackedInt32Array()
 var sin_lut_1024: PackedInt32Array = PackedInt32Array()
 var h_a1_s: PackedInt32Array = PackedInt32Array()
+var i_a1_s: PackedInt32Array = PackedInt32Array()
+var j_a1_s: PackedInt32Array = PackedInt32Array()
 var anim_clips: Array[Dictionary] = []
 var anim_clip_by_offset: Dictionary = {}
 var districts_summary: Array[Dictionary] = []
@@ -136,6 +138,9 @@ func _load_manifest() -> void:
 
 func _load_tables() -> void:
 	game_tables = _read_json(TABLES_PATH)
+	var b0: Dictionary = game_tables.get("b0", {})
+	i_a1_s = _to_packed_i32(b0.get("i_a1_s", []))
+	j_a1_s = _to_packed_i32(b0.get("j_a1_s", []))
 	var b1: Dictionary = game_tables.get("b1", {})
 	m_a1_i.clear()
 	for v in (b1.get("M_a1_i", []) as Array):
@@ -205,6 +210,49 @@ func get_clip_pose(offset: int, frame_idx: int) -> int:
 	if poses.is_empty():
 		return 0
 	return int(poses[posmod(frame_idx, poses.size())])
+
+
+func get_move_def(move_index: int) -> Dictionary:
+	## Exact port of GameEngine.java i_a1_s + j_a1_s move table lookup (lines 6562-6595).
+	var idx := clampi(move_index, 0, 19)
+	var off := 0
+	var cnt := 0
+	var desc_id := 53 + idx
+	if idx * 3 + 2 < i_a1_s.size():
+		off = int(i_a1_s[idx * 3])
+		cnt = int(i_a1_s[idx * 3 + 1])
+		desc_id = int(i_a1_s[idx * 3 + 2])
+	var poses := PackedInt32Array()
+	var bb := 715517
+	var bc := 715517
+	var bd := 0
+	var be := 0
+	for k in range(cnt):
+		var h_idx := off + 1 + k
+		if h_idx < 0 or h_idx >= h_a1_s.size():
+			break
+		var pose := int(h_a1_s[h_idx])
+		poses.append(pose)
+		if pose >= 0 and pose * 4 + 3 < j_a1_s.size():
+			var x0 := int(j_a1_s[pose * 4])
+			var y0 := int(j_a1_s[pose * 4 + 1])
+			var x1 := int(j_a1_s[pose * 4 + 2])
+			var y1 := int(j_a1_s[pose * 4 + 3])
+			if x0 < bb: bb = x0
+			if y0 < bc: bc = y0
+			if x1 > bd: bd = x1
+			if y1 > be: be = y1
+	if poses.is_empty() or bb > bd or bc > be:
+		bb = 20; bc = 20; bd = 70; be = 80
+	return {
+		"index": idx,
+		"name_id": 33 + idx,
+		"desc_id": desc_id,
+		"clip_offset": off,
+		"frame_count": cnt,
+		"poses": poses,
+		"bbox": Rect2(float(bb), float(bc), float(maxi(1, bd - bb)), float(maxi(1, be - bc))),
+	}
 
 
 func _load_districts_index() -> void:

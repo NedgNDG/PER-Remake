@@ -21,17 +21,17 @@ func _ready() -> void:
 	menu.refresh_locale()
 	print("[Menu] All 11 screens opened & localized RU/EN OK")
 
-	# 2. Moves Guide covers all 20 moves (33..52) with valid clips
+	# 2. Moves Guide covers all 20 moves (33..52) using original i_a1_s / j_a1_s tables
 	for mid in range(33, 53):
-		if not MenuRoot.MOVE_CLIP_MAP.has(mid):
-			errors.append("Missing move clip mapping for move %d" % mid)
-		var clip_off := int(MenuRoot.MOVE_CLIP_MAP[mid])
-		if AssetDb.get_anim_clip(clip_off).is_empty():
-			errors.append("Invalid clip offset %d for move %d" % [clip_off, mid])
-		var desc := LocaleManager.tr_id(mid + 20)
+		var mdef := AssetDb.get_move_def(mid - 33)
+		var poses: PackedInt32Array = mdef.get("poses", PackedInt32Array())
+		if poses.is_empty():
+			errors.append("Empty poses for move %d" % mid)
+		var desc_id := int(mdef.get("desc_id", mid + 20))
+		var desc := LocaleManager.tr_id(desc_id)
 		if desc.is_empty():
-			errors.append("Missing description for move %d" % mid)
-	print("[MovesGuide] All 20 moves (33..52) have valid clips & descriptions OK")
+			errors.append("Missing description (id=%d) for move %d" % [desc_id, mid])
+	print("[MovesGuide] All 20 moves (33..52) have valid i_a1_s poses & descriptions OK")
 
 	# 3. TouchControls 4 layouts + STRICT single-fire swipe check
 	var tc := preload("res://scenes/ui/touch_controls.tscn").instantiate() as TouchControls

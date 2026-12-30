@@ -19,35 +19,11 @@ const BAR_DARK := UiTheme.BAR_DARK
 const CARD_GRAY := UiTheme.CARD_GRAY
 const TITLE_DARK := UiTheme.TITLE_DARK
 
-const MOVE_CLIP_MAP := {
-	33: 277, # REAL Run (S2)
-	34: 203, # Jump (S18)
-	35: 327, # Landing (S24)
-	36: 219, # Ladder climb (S119)
-	37: 394, # Ladder slide (S120)
-	38: 555, # Wall jump (S20)
-	39: 528, # Wall climb (S31)
-	40: 21,  # Climb to edge (S116)
-	41: 382, # Roll (S21)
-	42: 63,  # Front flip (S63)
-	43: 374, # Back flip (S64)
-	44: 433, # Tiger vault (S56)
-	45: 577, # Wall flip (S48)
-	46: 589, # Monkey vault (S51)
-	47: 254, # Dash vault (S62)
-	48: 0,   # Monkey to flip (S67)
-	49: 159, # Spider vault (S69)
-	50: 307, # Pole slide (S127)
-	51: 297, # Pole jump (S123)
-	52: 309, # Pole spin (S125)
-}
-
 const FPS_OPTIONS := [0, 60, 90, 120, 144, 240]
 const ZOOM_OPTIONS := ["close", "normal", "wide"]
 const TOD_OPTIONS := ["auto", "day", "sunset", "night"]
 const TOUCH_OPTIONS := ["buttons", "left_handed", "dpad", "swipes"]
 const BACKUP_FILE_PATH := "user://playman_backup.json"
-const RUNNER_SKEL_SCENE := preload("res://scenes/entities/runner_skeleton.tscn")
 const PRIMARY_SCREENS := ["main", "character", "districts", "missions", "multiplayer", "mp_results"]
 
 var current_screen: String = "main"
@@ -87,7 +63,231 @@ static func character_head_sid(char_id: int) -> int:
 
 var _canvas: PlaymanMenuCanvas
 var _content_root: Control
-var _preview_skel: RunnerSkeleton = null
+var _moves_scroll: TouchScrollContainer = null
+var _move_buttons: Dictionary = {}
+var _move_title_label: Label = null
+var _move_preview: MovePreviewControl = null
+var _move_desc_label: RichTextLabel = null
+var _options_scroll_y: int = 0
+
+
+class TouchScrollContainer extends ScrollContainer:
+	var _active_touch_idx: int = -1
+	var _dragging: bool = false
+	var _drag_moved: bool = false
+	var _press_pos: Vector2 = Vector2.ZERO
+	var _last_y: float = 0.0
+	var _velocity: float = 0.0
+	var _suppress_until_ms: int = 0
+
+	func _ready() -> void:
+		horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		scroll_deadzone = 12
+		follow_focus = false
+		var vb := get_v_scroll_bar()
+		if vb != null:
+			vb.custom_minimum_size = Vector2(12, 0)
+			var track := StyleBoxFlat.new()
+			track.bg_color = Color(0.14, 0.09, 0.08, 0.75)
+			track.corner_radius_top_left = 4
+			track.corner_radius_top_right = 4
+			track.corner_radius_bottom_left = 4
+			track.corner_radius_bottom_right = 4
+			var grab := StyleBoxFlat.new()
+			grab.bg_color = MenuRoot.ORANGE_BG
+			grab.corner_radius_top_left = 4
+			grab.corner_radius_top_right = 4
+			grab.corner_radius_bottom_left = 4
+			grab.corner_radius_bottom_right = 4
+			var grab_hl := grab.duplicate() as StyleBoxFlat
+			grab_hl.bg_color = MenuRoot.ORANGE_BG.lightened(0.15)
+			vb.add_theme_stylebox_override("scroll", track)
+			vb.add_theme_stylebox_override("scroll_focus", track)
+			vb.add_theme_stylebox_override("grabber", grab)
+			vb.add_theme_stylebox_override("grabber_highlight", grab_hl)
+			vb.add_theme_stylebox_override("grabber_pressed", grab_hl)
+
+	func prepare_children(node: Node = null) -> void:
+		var root_node: Node = self if node == null else node
+		for child in root_node.get_children():
+			if child is Control:
+				if not (child is HSlider) and not (child is LineEdit) and not (child is VScrollBar):
+					(child as Control).mouse_filter = Control.MOUSE_FILTER_PASS
+			if not (child is HSlider) and not (child is LineEdit) and not (child is VScrollBar):
+				prepare_children(child)
+
+	func _max_scroll_y() -> int:
+		var vb := get_v_scroll_bar()
+		if vb == null:
+			return 0
+		return maxi(0, int(vb.max_value - vb.page))
+
+	func _input(event: InputEvent) -> void:
+		if not is_visible_in_tree():
+			return
+		if event is InputEventScreenTouch:
+			var te := event as InputEventScreenTouch
+			if te.pressed:
+				if _active_touch_idx == -1 and get_global_rect().has_point(te.position):
+					_active_touch_idx = te.index
+					_dragging = true
+					_drag_moved = false
+					_press_pos = te.position
+					_last_y = te.position.y
+					_velocity = 0.0
+			elif te.index == _active_touch_idx:
+				var was_moved := _drag_moved
+				_active_touch_idx = -1
+				_dragging = false
+				_drag_moved = false
+				if was_moved:
+					_suppress_until_ms = Time.get_ticks_msec() + 180
+					get_viewport().set_input_as_handled()
+		elif event is InputEventScreenDrag:
+			var de := event as InputEventScreenDrag
+			if de.index == _active_touch_idx and _dragging:
+				if not _drag_moved and absf(de.position.y - _press_pos.y) >= 8.0:
+					_drag_moved = true
+					_suppress_until_ms = Time.get_ticks_msec() + 250
+				if _drag_moved:
+					var dy := de.position.y - _last_y
+					scroll_vertical = clampi(scroll_vertical - int(roundf(dy)), 0, _max_scroll_y())
+					_velocity = clampf(-dy * 60.0, -1800.0, 1800.0)
+					get_viewport().set_input_as_handled()
+				_last_y = de.position.y
+
+	func _process(delta: float) -> void:
+		if not _dragging and absf(_velocity) > 8.0:
+			var max_y := _max_scroll_y()
+			var next_y := scroll_vertical + int(roundf(_velocity * delta))
+			if next_y <= 0 or next_y >= max_y:
+				scroll_vertical = clampi(next_y, 0, max_y)
+				_velocity = 0.0
+			else:
+				scroll_vertical = next_y
+				_velocity *= exp(-8.0 * delta)
+
+	func was_recently_dragged() -> bool:
+		return _drag_moved or Time.get_ticks_msec() < _suppress_until_ms
+
+	func scroll_to_control(ctrl: Control) -> void:
+		if ctrl == null or not is_instance_valid(ctrl):
+			return
+		var top := int(ctrl.position.y)
+		var bot := int(ctrl.position.y + ctrl.size.y)
+		var view_h := int(size.y)
+		if top < scroll_vertical:
+			scroll_vertical = clampi(top, 0, _max_scroll_y())
+		elif bot > scroll_vertical + view_h:
+			scroll_vertical = clampi(bot - view_h, 0, _max_scroll_y())
+
+
+class MovePreviewControl extends Control:
+	signal swipe_step(delta: int)
+
+	var move_index: int = 0
+	var character_id: int = 0
+	var _poses: PackedInt32Array = PackedInt32Array()
+	var _bbox: Rect2 = Rect2(20, 20, 50, 60)
+	var _anim_ms: float = 0.0
+	var _swipe_touch_idx: int = -1
+	var _swipe_start: Vector2 = Vector2.ZERO
+	var _swipe_fired: bool = false
+
+	func _ready() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		clip_contents = true
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func set_move(mid: int, cid: int) -> void:
+		move_index = clampi(mid - 33, 0, 19)
+		character_id = clampi(cid, 0, RunnerSkeleton.CHARACTER_COUNT - 1)
+		var def := AssetDb.get_move_def(move_index)
+		_poses = def.get("poses", PackedInt32Array())
+		_bbox = def.get("bbox", Rect2(20, 20, 50, 60))
+		_anim_ms = 0.0
+		queue_redraw()
+
+	func get_computed_draw_scale() -> float:
+		var pad := 8.0
+		var avail_w := maxf(16.0, size.x - pad * 2.0)
+		var avail_h := maxf(16.0, size.y - pad * 2.0)
+		var extra_h := 6.0 if move_index == 17 else 0.0
+		var bw := maxf(1.0, _bbox.size.x + 8.0)
+		var bh := maxf(1.0, _bbox.size.y + 8.0 + extra_h)
+		var fit := minf(avail_w / bw, avail_h / bh)
+		return clampf(fit, 0.75, 2.0)
+
+	func _skin_override(cmd: int, params: PackedInt32Array) -> int:
+		if (cmd >> 8) != 1:
+			return int(params[2])
+		var raw_ref := int(params[2])
+		if raw_ref < 0:
+			return raw_ref
+		var sid := raw_ref >> 3
+		var xform := raw_ref & 7
+		var skin_id := (1 - character_id) if (character_id == 0 or character_id == 1) else character_id
+		if skin_id > 0:
+			var r_idx := skin_id - 1
+			if sid >= 25 and sid <= 29:
+				return ((82 + r_idx * 5 + (sid - 25)) << 3) | xform
+			if r_idx in [0, 1, 3, 6, 8]:
+				if sid >= 34 and sid <= 38:
+					return ((127 + (sid - 34)) << 3) | xform
+				if sid >= 57 and sid <= 61:
+					return ((132 + (sid - 57)) << 3) | xform
+			if sid >= 13 and sid <= 16:
+				return -1
+		return raw_ref
+
+	func _process(delta: float) -> void:
+		_anim_ms += clampf(delta, 0.0, 0.05) * 1000.0
+		queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventScreenTouch:
+			var te := event as InputEventScreenTouch
+			if te.pressed:
+				if _swipe_touch_idx == -1:
+					_swipe_touch_idx = te.index
+					_swipe_start = te.position
+					_swipe_fired = false
+			elif te.index == _swipe_touch_idx:
+				_swipe_touch_idx = -1
+				_swipe_fired = false
+		elif event is InputEventScreenDrag:
+			var de := event as InputEventScreenDrag
+			if de.index == _swipe_touch_idx and not _swipe_fired:
+				var dx := de.position.x - _swipe_start.x
+				var dy := de.position.y - _swipe_start.y
+				if absf(dx) >= 36.0 and absf(dx) > absf(dy) * 1.4:
+					_swipe_fired = true
+					swipe_step.emit(-1 if dx > 0.0 else 1)
+					accept_event()
+
+	func _draw() -> void:
+		var stage := Rect2(Vector2.ZERO, size)
+		draw_rect(stage, Color(0.11, 0.08, 0.09, 0.55), true)
+		draw_rect(stage.grow(-0.5), Color(1.0, 1.0, 1.0, 0.16), false, 1.0)
+		if _poses.is_empty():
+			return
+		var cnt := _poses.size()
+		var tick_f := _anim_ms / 128.0
+		var idx_a := int(floorf(tick_f)) % cnt
+		var idx_b := (idx_a + 1) % cnt
+		var w := tick_f - floorf(tick_f)
+		var pose_a := int(_poses[idx_a])
+		var pose_b := int(_poses[idx_b])
+		var slide_y := 0.0
+		if move_index == 17 and AssetDb.sin_lut_1024.size() >= 512:
+			slide_y = float(AssetDb.sin_lut_1024[(int(_anim_ms) << 1) & 511]) * 48.0 / 32768.0
+		var s := get_computed_draw_scale()
+		var center_local := _bbox.position + _bbox.size * 0.5
+		var origin := (size * 0.5 - center_local * s + Vector2(0.0, slide_y * s)).round()
+		draw_set_transform(origin, 0.0, Vector2(s, s))
+		KSceneRenderer.draw_object_interp(self, 0, pose_a, pose_b, w, Vector2.ZERO, 20, false, Rect2(), _skin_override)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 class PlaymanMenuCanvas extends Control:
@@ -1141,6 +1341,13 @@ func _input(event: InputEvent) -> void:
 		elif kc == KEY_ENTER or kc == KEY_KP_ENTER or kc == KEY_SPACE:
 			_confirm_current_primary()
 			get_viewport().set_input_as_handled()
+	elif current_screen == "moves":
+		if kc == KEY_UP or kc == KEY_W or kc == KEY_LEFT or kc == KEY_A:
+			_step_move(-1)
+			get_viewport().set_input_as_handled()
+		elif kc == KEY_DOWN or kc == KEY_S or kc == KEY_RIGHT or kc == KEY_D:
+			_step_move(1)
+			get_viewport().set_input_as_handled()
 	elif current_screen == "mp_results":
 		if kc == KEY_LEFT or kc == KEY_A:
 			_step_mp_results_tab(-1)
@@ -1154,7 +1361,11 @@ func _input(event: InputEvent) -> void:
 
 
 func _clear_content() -> void:
-	_preview_skel = null
+	_moves_scroll = null
+	_move_buttons.clear()
+	_move_title_label = null
+	_move_preview = null
+	_move_desc_label = null
 	for c in _content_root.get_children():
 		c.queue_free()
 
@@ -1197,25 +1408,6 @@ func _make_header_banner(title_text: String, back_cb: Callable = Callable()) -> 
 	return h
 
 
-func _make_skeleton_preview(char_id: int, clip_offset: int, box_size: Vector2 = Vector2(160, 124)) -> SubViewportContainer:
-	var svc := SubViewportContainer.new()
-	svc.custom_minimum_size = box_size
-	svc.stretch = true
-	var sv := SubViewport.new()
-	sv.size = Vector2i(int(box_size.x), int(box_size.y))
-	sv.transparent_bg = true
-	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	svc.add_child(sv)
-	var sk := RUNNER_SKEL_SCENE.instantiate() as RunnerSkeleton
-	sk.character_id = char_id
-	sk.position = Vector2(box_size.x * 0.5, box_size.y * 0.80)
-	sk.scale = Vector2(1.7, 1.7)
-	sv.add_child(sk)
-	sk.set_clip(clip_offset, RunnerSkeleton.MODE_LOOP, 0, 12.0, false)
-	_preview_skel = sk
-	return svc
-
-
 func _rebuild_screen() -> void:
 	_clear_content()
 	match current_screen:
@@ -1228,6 +1420,60 @@ func _rebuild_screen() -> void:
 		"mp_results": _build_mp_results()
 
 
+func _select_move(mid: int, ensure_visible: bool = false) -> void:
+	selected_move_id = clampi(mid, 33, 52)
+	var idx := selected_move_id - 33
+	var active_sb := StyleBoxFlat.new()
+	active_sb.bg_color = Color(0.24, 0.13, 0.10, 0.95)
+	active_sb.border_color = ORANGE_BG
+	active_sb.border_width_left = 2
+	active_sb.border_width_top = 1
+	active_sb.border_width_right = 2
+	active_sb.border_width_bottom = 1
+	active_sb.corner_radius_top_left = 3
+	active_sb.corner_radius_top_right = 3
+	active_sb.corner_radius_bottom_left = 3
+	active_sb.corner_radius_bottom_right = 3
+	active_sb.content_margin_left = 6
+	active_sb.content_margin_right = 6
+	active_sb.content_margin_top = 2
+	active_sb.content_margin_bottom = 2
+	for m_key in _move_buttons.keys():
+		var m_id := int(m_key)
+		var btn := _move_buttons[m_key] as Button
+		if btn == null or not is_instance_valid(btn):
+			continue
+		var is_sel := (m_id == selected_move_id)
+		btn.text = ("▸ " if is_sel else "  ") + LocaleManager.tr_id(m_id)
+		if is_sel:
+			btn.add_theme_stylebox_override("normal", active_sb)
+			btn.add_theme_stylebox_override("hover", active_sb)
+			btn.add_theme_stylebox_override("pressed", active_sb)
+			btn.add_theme_color_override("font_color", ORANGE_BG)
+		else:
+			btn.remove_theme_stylebox_override("normal")
+			btn.remove_theme_stylebox_override("hover")
+			btn.remove_theme_stylebox_override("pressed")
+			btn.remove_theme_color_override("font_color")
+	if _move_title_label != null:
+		_move_title_label.text = "%d/20  %s" % [idx + 1, LocaleManager.tr_id(selected_move_id)]
+	if _move_preview != null:
+		_move_preview.set_move(selected_move_id, int(SaveManager.get_setting("selected_character", 0)))
+	if _move_desc_label != null:
+		var def := AssetDb.get_move_def(idx)
+		var raw_desc := LocaleManager.tr_id(int(def["desc_id"]))
+		var dev := InputHelper.active_device if InputHelper != null else InputHelper.Device.KEYBOARD
+		_move_desc_label.text = LocaleManager.to_bbcode(DialogueOverlay.adapt_controls_text(raw_desc, dev, str(SaveManager.get_setting("touch_mode", "buttons"))))
+		_move_desc_label.scroll_to_line(0)
+	if ensure_visible and _moves_scroll != null and _move_buttons.has(selected_move_id):
+		_moves_scroll.call_deferred("scroll_to_control", _move_buttons[selected_move_id])
+
+
+func _step_move(delta: int) -> void:
+	var next_mid := 33 + posmod((selected_move_id - 33) + delta, 20)
+	_select_move(next_mid, true)
+
+
 func _build_moves() -> void:
 	_make_header_banner(LocaleManager.tr_id(87), func() -> void: open_screen("main"))
 	var hbox := HBoxContainer.new()
@@ -1237,20 +1483,28 @@ func _build_moves() -> void:
 	hbox.add_theme_constant_override("separation", 10)
 	_content_root.add_child(hbox)
 
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(200, 0)
+	var scroll := TouchScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(204, 0)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	hbox.add_child(scroll)
+	_moves_scroll = scroll
+
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 3)
+	list.add_theme_constant_override("separation", 4)
 	scroll.add_child(list)
+
+	_move_buttons.clear()
 	for mid in range(33, 53):
-		var b := _make_bar_btn(("▸ " if mid == selected_move_id else "") + LocaleManager.tr_id(mid), func() -> void:
-			selected_move_id = mid
-			_rebuild_screen(), 24.0)
+		var b := _make_bar_btn("  " + LocaleManager.tr_id(mid), func() -> void:
+			if _moves_scroll != null and _moves_scroll.was_recently_dragged():
+				return
+			_select_move(mid, false), 30.0)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.mouse_filter = Control.MOUSE_FILTER_PASS
 		list.add_child(b)
+		_move_buttons[mid] = b
+	scroll.prepare_children()
 
 	var right_p := PanelContainer.new()
 	right_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1260,26 +1514,43 @@ func _build_moves() -> void:
 	rv.add_theme_constant_override("separation", 6)
 	right_p.add_child(rv)
 
-	var m_title := Label.new()
-	m_title.text = LocaleManager.tr_id(selected_move_id)
-	m_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	m_title.add_theme_font_size_override("font_size", 15)
-	m_title.add_theme_color_override("font_color", ORANGE_BG)
-	rv.add_child(m_title)
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 6)
+	rv.add_child(title_row)
 
-	var preview := _make_skeleton_preview(int(SaveManager.get_setting("selected_character", 0)), int(MOVE_CLIP_MAP.get(selected_move_id, 277)), Vector2(180, 128))
-	preview.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var prev_btn := _make_bar_btn("◀", func() -> void: _step_move(-1), 26.0)
+	prev_btn.custom_minimum_size = Vector2(34, 26)
+	title_row.add_child(prev_btn)
+
+	var m_title := Label.new()
+	m_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	m_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	m_title.add_theme_font_size_override("font_size", 14)
+	m_title.add_theme_color_override("font_color", ORANGE_BG)
+	title_row.add_child(m_title)
+	_move_title_label = m_title
+
+	var next_btn := _make_bar_btn("▶", func() -> void: _step_move(1), 26.0)
+	next_btn.custom_minimum_size = Vector2(34, 26)
+	title_row.add_child(next_btn)
+
+	var preview := MovePreviewControl.new()
+	preview.custom_minimum_size = Vector2(0, 146)
+	preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview.swipe_step.connect(_step_move)
 	rv.add_child(preview)
+	_move_preview = preview
 
 	var desc := RichTextLabel.new()
 	desc.bbcode_enabled = true
 	desc.scroll_active = true
 	desc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	desc.add_theme_font_size_override("normal_font_size", 12)
-	var raw_desc := LocaleManager.tr_id(selected_move_id + 20)
-	var dev := InputHelper.active_device if InputHelper != null else InputHelper.Device.KEYBOARD
-	desc.text = LocaleManager.to_bbcode(DialogueOverlay.adapt_controls_text(raw_desc, dev, str(SaveManager.get_setting("touch_mode", "buttons"))))
 	rv.add_child(desc)
+	_move_desc_label = desc
+
+	_select_move(selected_move_id, true)
 
 
 func _build_stats() -> void:
@@ -1311,7 +1582,7 @@ func _build_stats() -> void:
 	prize.text = LocaleManager.to_bbcode(LocaleManager.tr_id(158 if done_total >= 45 else 157))
 	vbox.add_child(prize)
 
-	var scroll := ScrollContainer.new()
+	var scroll := TouchScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(scroll)
 	var list := VBoxContainer.new()
@@ -1329,6 +1600,7 @@ func _build_stats() -> void:
 		lbl.text = "%02d. %s — %d/%d  |  %d" % [d + 1, LocaleManager.tr_id(int(summ["name_string_id"])), dd, mc, ds]
 		lbl.add_theme_font_size_override("font_size", 12)
 		list.add_child(lbl)
+	scroll.prepare_children()
 
 
 func _add_option_row(parent: VBoxContainer, label_txt: String, ctrl: Control) -> void:
@@ -1359,7 +1631,7 @@ func _build_options() -> void:
 	panel.offset_top = 42; panel.offset_bottom = -14
 	_content_root.add_child(panel)
 
-	var scroll := ScrollContainer.new()
+	var scroll := TouchScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel.add_child(scroll)
 	var list := VBoxContainer.new()
@@ -1367,16 +1639,23 @@ func _build_options() -> void:
 	list.add_theme_constant_override("separation", 5)
 	scroll.add_child(list)
 
+	var make_opt_btn := func(label_val: String, action_cb: Callable, min_h: float = 24.0) -> Button:
+		return _make_bar_btn(label_val, func() -> void:
+			if scroll.was_recently_dragged():
+				return
+			_options_scroll_y = scroll.scroll_vertical
+			action_cb.call(), min_h)
+
 	var cur_loc := LocaleManager.get_locale()
 	var loc_name := cur_loc.to_upper()
 	for l in LocaleManager.get_available_locales():
 		if str(l["code"]) == cur_loc: loc_name = str(l["name"])
-	_add_option_row(list, LocaleManager.tr_id(202), _make_bar_btn(loc_name, func() -> void:
+	_add_option_row(list, LocaleManager.tr_id(202), make_opt_btn.call(loc_name, func() -> void:
 		SaveManager.set_setting("language", LocaleManager.cycle_locale())
 		_rebuild_screen(), 24.0))
 
 	var snd := bool(SaveManager.get_setting("sound_enabled", true))
-	_add_option_row(list, LocaleManager.tr_id(20), _make_bar_btn(LocaleManager.tr_id(10 if snd else 11), func() -> void:
+	_add_option_row(list, LocaleManager.tr_id(20), make_opt_btn.call(LocaleManager.tr_id(10 if snd else 11), func() -> void:
 		SaveManager.set_setting("sound_enabled", not snd)
 		_rebuild_screen(), 24.0))
 
@@ -1417,28 +1696,28 @@ func _build_options() -> void:
 	_add_option_row(list, LocaleManager.tr_extra("volume_sfx", "SFX volume"), s_wrap)
 
 	var vib := bool(SaveManager.get_setting("vibration", true))
-	_add_option_row(list, LocaleManager.tr_id(1), _make_bar_btn(LocaleManager.tr_id(10 if vib else 11), func() -> void:
+	_add_option_row(list, LocaleManager.tr_id(1), make_opt_btn.call(LocaleManager.tr_id(10 if vib else 11), func() -> void:
 		SaveManager.set_setting("vibration", not vib)
 		_rebuild_screen(), 24.0))
 
 	var cur_fps := int(SaveManager.get_setting("fps_limit", 0))
 	var fps_txt := LocaleManager.tr_extra("fps_unlimited", "Unlimited") if cur_fps <= 0 else str(cur_fps)
-	_add_option_row(list, LocaleManager.tr_extra("fps_limit", "FPS limit"), _make_bar_btn(fps_txt, func() -> void:
+	_add_option_row(list, LocaleManager.tr_extra("fps_limit", "FPS limit"), make_opt_btn.call(fps_txt, func() -> void:
 		SaveManager.set_setting("fps_limit", FPS_OPTIONS[(FPS_OPTIONS.find(cur_fps) + 1) % FPS_OPTIONS.size()])
 		_rebuild_screen(), 24.0))
 
 	var cur_zoom := str(SaveManager.get_setting("camera_zoom", "normal"))
-	_add_option_row(list, LocaleManager.tr_extra("camera_zoom", "Camera zoom"), _make_bar_btn(LocaleManager.tr_extra("zoom_" + cur_zoom, cur_zoom.capitalize()), func() -> void:
+	_add_option_row(list, LocaleManager.tr_extra("camera_zoom", "Camera zoom"), make_opt_btn.call(LocaleManager.tr_extra("zoom_" + cur_zoom, cur_zoom.capitalize()), func() -> void:
 		SaveManager.set_setting("camera_zoom", ZOOM_OPTIONS[(ZOOM_OPTIONS.find(cur_zoom) + 1) % ZOOM_OPTIONS.size()])
 		_rebuild_screen(), 24.0))
 
 	var cur_tod := str(SaveManager.get_setting("time_of_day", "auto"))
-	_add_option_row(list, LocaleManager.tr_extra("time_of_day", "Time of day"), _make_bar_btn(LocaleManager.tr_extra("tod_" + cur_tod, cur_tod.capitalize()), func() -> void:
+	_add_option_row(list, LocaleManager.tr_extra("time_of_day", "Time of day"), make_opt_btn.call(LocaleManager.tr_extra("tod_" + cur_tod, cur_tod.capitalize()), func() -> void:
 		SaveManager.set_setting("time_of_day", TOD_OPTIONS[(TOD_OPTIONS.find(cur_tod) + 1) % TOD_OPTIONS.size()])
 		_rebuild_screen(), 24.0))
 
 	var cur_tm := str(SaveManager.get_setting("touch_mode", "buttons"))
-	_add_option_row(list, LocaleManager.tr_extra("touch_mode", "Touch controls"), _make_bar_btn(LocaleManager.tr_extra("touch_" + cur_tm, cur_tm.capitalize()), func() -> void:
+	_add_option_row(list, LocaleManager.tr_extra("touch_mode", "Touch controls"), make_opt_btn.call(LocaleManager.tr_extra("touch_" + cur_tm, cur_tm.capitalize()), func() -> void:
 		SaveManager.set_setting("touch_mode", TOUCH_OPTIONS[(TOUCH_OPTIONS.find(cur_tm) + 1) % TOUCH_OPTIONS.size()])
 		_rebuild_screen(), 24.0))
 
@@ -1479,23 +1758,23 @@ func _build_options() -> void:
 	_add_option_row(list, LocaleManager.tr_extra("btn_opacity", "Button opacity"), bo_wrap)
 
 	var ghost_on := bool(SaveManager.get_setting("ghost_enabled", true))
-	_add_option_row(list, LocaleManager.tr_extra("ghost_replay", "Best-run ghost"), _make_bar_btn(LocaleManager.tr_id(10 if ghost_on else 11), func() -> void:
+	_add_option_row(list, LocaleManager.tr_extra("ghost_replay", "Best-run ghost"), make_opt_btn.call(LocaleManager.tr_id(10 if ghost_on else 11), func() -> void:
 		SaveManager.set_setting("ghost_enabled", not ghost_on)
 		_rebuild_screen(), 24.0))
 
 	var intro_on := bool(SaveManager.get_setting("show_intro", true))
-	_add_option_row(list, LocaleManager.tr_extra("show_intro", "Startup intro"), _make_bar_btn(LocaleManager.tr_id(10 if intro_on else 11), func() -> void:
+	_add_option_row(list, LocaleManager.tr_extra("show_intro", "Startup intro"), make_opt_btn.call(LocaleManager.tr_id(10 if intro_on else 11), func() -> void:
 		SaveManager.set_setting("show_intro", not intro_on)
 		_rebuild_screen(), 24.0))
 
 	var unlock_all := bool(SaveManager.get_setting("unlock_all", false))
-	_add_option_row(list, LocaleManager.tr_extra("unlock_all", "Unlock all districts"), _make_bar_btn(LocaleManager.tr_id(10 if unlock_all else 11), func() -> void:
+	_add_option_row(list, LocaleManager.tr_extra("unlock_all", "Unlock all districts"), make_opt_btn.call(LocaleManager.tr_id(10 if unlock_all else 11), func() -> void:
 		SaveManager.set_setting("unlock_all", not unlock_all)
 		_rebuild_screen(), 24.0))
 
 	var bk_row := HBoxContainer.new()
 	bk_row.add_theme_constant_override("separation", 6)
-	var b_exp := _make_bar_btn(LocaleManager.tr_extra("backup_export", "Export JSON"), func() -> void:
+	var b_exp: Button = make_opt_btn.call(LocaleManager.tr_extra("backup_export", "Export JSON"), func() -> void:
 		var json_txt := SaveManager.export_backup_json()
 		var f := FileAccess.open(BACKUP_FILE_PATH, FileAccess.WRITE)
 		if f != null: f.store_string(json_txt)
@@ -1503,7 +1782,7 @@ func _build_options() -> void:
 		_backup_status = "Exported: " + BACKUP_FILE_PATH
 		_rebuild_screen(), 26.0)
 	b_exp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var b_imp := _make_bar_btn(LocaleManager.tr_extra("backup_import", "Import JSON"), func() -> void:
+	var b_imp: Button = make_opt_btn.call(LocaleManager.tr_extra("backup_import", "Import JSON"), func() -> void:
 		var txt := ""
 		if FileAccess.file_exists(BACKUP_FILE_PATH):
 			var f := FileAccess.open(BACKUP_FILE_PATH, FileAccess.READ)
@@ -1523,6 +1802,9 @@ func _build_options() -> void:
 		sl.add_theme_font_size_override("font_size", 11)
 		sl.add_theme_color_override("font_color", Color(0.55, 0.95, 0.65))
 		list.add_child(sl)
+	scroll.prepare_children()
+	if _options_scroll_y > 0:
+		scroll.set_deferred("scroll_vertical", _options_scroll_y)
 
 
 func _build_help() -> void:

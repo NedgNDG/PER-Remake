@@ -145,6 +145,8 @@ func _ready() -> void:
 	var mode_mp_results := false
 	var mode_touch := false
 	var mode_touch_dpad := false
+	var mode_moves := false
+	var capture_move_id := 33
 	var i := 0
 	while i < args.size():
 		match args[i]:
@@ -193,6 +195,12 @@ func _ready() -> void:
 				mode_touch = true
 			"--capture-touch-dpad":
 				mode_touch_dpad = true
+			"--capture-moves":
+				mode_moves = true
+			"--capture-move-id":
+				if i + 1 < args.size():
+					capture_move_id = clampi(int(args[i + 1]), 33, 52)
+					i += 1
 		i += 1
 
 	if win_w > 0 and win_h > 0:
@@ -231,6 +239,12 @@ func _ready() -> void:
 		_enter_main_menu()
 		_menu.open_screen("options")
 		_capture_frames = 8
+	elif mode_moves:
+		SaveManager.set_setting("selected_character", 0, false)
+		_enter_main_menu()
+		_menu.selected_move_id = capture_move_id
+		_menu.open_screen("moves")
+		_capture_frames = 12
 	elif mode_warmup_pan:
 		SaveManager.set_setting("selected_character", 0, false)
 		_start_gameplay(0, 1, true)
@@ -411,6 +425,9 @@ func _start_ending_cutscene() -> void:
 	_runner.setup_level(_level.district_data, 0)
 	_runner.set_character(0)
 	_runner.reset_runner(53, 4, false)
+	_runner.idle_paused = false
+	_runner.player_controlled = false
+	_runner.active_run = false
 	_runner.set_idle_pose(0) # Playman facing left toward Blaise
 	_runner.visible = true
 
@@ -419,7 +436,7 @@ func _start_ending_cutscene() -> void:
 		_ending_blaise.facing_right = true
 		_ending_blaise.position = Vector2(1648.0, 160.0)
 		_ending_blaise.visible = true
-		_ending_blaise.set_clip(483, RunnerSkeleton.MODE_LOOP, 0, 13.0, false)
+		_ending_blaise.set_clip(483, RunnerSkeleton.MODE_HOLD, 0, 6.0, false)
 
 	_cam.set_world_bounds(_level.get_world_pixel_size())
 	_cam.snap_to(EndingOverlay.START_CAM)

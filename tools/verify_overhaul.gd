@@ -1059,8 +1059,12 @@ func _ready() -> void:
 		main_inst._on_results_next()
 		await get_tree().process_frame
 		_check(
-			main_inst._ending_active and eo != null and eo.is_active() and eb != null and eb.visible and eb.get_clip_offset() == 483 and eo.get_bird_count() >= 4,
+			main_inst._ending_active and eo != null and eo.is_active() and eb != null and eb.visible and eb.get_clip_offset() == 483 and eb.position.distance_to(Vector2(1648.0, 160.0)) < 1.0 and eo.get_bird_count() >= 4,
 			"Ending cutscene starts on D11 lighthouse with Blaise clip 483 & birds (birds=%d)" % (eo.get_bird_count() if eo != null else -1)
+		)
+		_check(
+			r_p.visible and r_p.character_id == 0 and not r_p.ent.b_z and r_p.position.distance_to(Vector2(1696.0, 160.0)) < 1.0 and r_p.anim.c_i == 229 and not r_p.idle_paused,
+			"Ending cutscene displays Playman alongside Blaise facing left (pos=%s, cid=%d, bz=%s, c_i=%d, paused=%s)" % [str(r_p.position), r_p.character_id, str(r_p.ent.b_z), r_p.anim.c_i, str(r_p.idle_paused)]
 		)
 		eo.set_preview_s(13.5)
 		await get_tree().process_frame
@@ -1074,6 +1078,66 @@ func _ready() -> void:
 		_check(
 			not main_inst._ending_active and mroot_end.visible and mroot_end._main_menu_count() == 9,
 			"Finishing ending returns to main menu with replay entry (count=%d)" % mroot_end._main_menu_count()
+		)
+
+		# 25. Moves menu original i_a1_s/j_a1_s tables, crisp non-SubViewport preview, zero clipping & Android touch scroll
+		_check(AssetDb.i_a1_s.size() == 60 and AssetDb.j_a1_s.size() == 1852, "AssetDb loads i_a1_s (60) and j_a1_s (1852)")
+		var key_offsets := {2: 324, 6: 523, 7: 30, 13: 254, 14: 47, 15: 159, 16: 0, 17: 307}
+		var moves_tbl_ok := true
+		for m_i in range(20):
+			var md := AssetDb.get_move_def(m_i)
+			var ps: PackedInt32Array = md.get("poses", PackedInt32Array())
+			var bb: Rect2 = md.get("bbox", Rect2())
+			if ps.is_empty() or bb.size.x <= 0.0 or bb.size.y <= 0.0:
+				moves_tbl_ok = false
+			if key_offsets.has(m_i) and int(md.get("clip_offset", -1)) != int(key_offsets[m_i]):
+				moves_tbl_ok = false
+				push_error("Move %d offset mismatch: got %d exp %d" % [m_i, int(md.get("clip_offset", -1)), int(key_offsets[m_i])])
+		_check(moves_tbl_ok, "All 20 AssetDb.get_move_def() entries have valid poses, bboxes & exact original offsets")
+
+		mroot_end.open_screen("moves")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var has_subvp := not mroot_end._content_root.find_children("*", "SubViewport", true, false).is_empty()
+		_check(
+			mroot_end._move_preview != null and mroot_end._move_preview.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST and not has_subvp,
+			"Moves menu uses direct NEAREST MovePreviewControl with zero SubViewports"
+		)
+		var fit_ok := true
+		for mid_chk in range(33, 53):
+			mroot_end._select_move(mid_chk, false)
+			var sc := mroot_end._move_preview.get_computed_draw_scale()
+			var bsz: Vector2 = mroot_end._move_preview._bbox.size
+			if bsz.x * sc > mroot_end._move_preview.size.x + 0.01 or bsz.y * sc > mroot_end._move_preview.size.y + 0.01:
+				fit_ok = false
+				push_error("Move %d clips: bbox=%s scale=%.2f box=%s" % [mid_chk, str(bsz), sc, str(mroot_end._move_preview.size)])
+		_check(fit_ok, "All 20 moves fit completely inside MovePreviewControl with zero clipping")
+
+		var max_sc := mroot_end._moves_scroll._max_scroll_y()
+		var target_sc := clampi(int(max_sc / 2), 10, max_sc)
+		mroot_end._moves_scroll.scroll_vertical = target_sc
+		mroot_end._select_move(49, false)
+		await get_tree().process_frame
+		_check(
+			max_sc > 20 and mroot_end._moves_scroll.scroll_vertical == target_sc,
+			"Selecting a move preserves scroll_vertical=%d (got %d, max=%d, box=%s)" % [target_sc, mroot_end._moves_scroll.scroll_vertical, max_sc, str(mroot_end._moves_scroll.size)]
+		)
+
+		var s_before := mroot_end._moves_scroll.scroll_vertical
+		var s_rect := mroot_end._moves_scroll.get_global_rect()
+		var t_pos := s_rect.position + s_rect.size * 0.5
+		var t_down := InputEventScreenTouch.new()
+		t_down.index = 0; t_down.pressed = true; t_down.position = t_pos
+		mroot_end._moves_scroll._input(t_down)
+		var t_drag := InputEventScreenDrag.new()
+		t_drag.index = 0; t_drag.position = t_pos + Vector2(0.0, -80.0)
+		mroot_end._moves_scroll._input(t_drag)
+		var t_up := InputEventScreenTouch.new()
+		t_up.index = 0; t_up.pressed = false; t_up.position = t_pos + Vector2(0.0, -80.0)
+		mroot_end._moves_scroll._input(t_up)
+		_check(
+			mroot_end._moves_scroll.scroll_vertical > s_before and mroot_end._moves_scroll.was_recently_dragged(),
+			"TouchScrollContainer drags smoothly upward (before=%d, after=%d, max=%d, recently_dragged=%s)" % [s_before, mroot_end._moves_scroll.scroll_vertical, max_sc, str(mroot_end._moves_scroll.was_recently_dragged())]
 		)
 
 		main_inst.queue_free()
