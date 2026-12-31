@@ -377,6 +377,7 @@ func _start_intro() -> void:
 func _enter_main_menu() -> void:
 	_in_gameplay = false
 	_ending_active = false
+	_pending_ending_trigger = false
 	_paused = false
 	_intro.visible = false
 	_hud_root.visible = false
@@ -403,6 +404,8 @@ func _start_ending_cutscene() -> void:
 	_in_gameplay = false
 	_ending_active = true
 	_pending_ending_trigger = false
+	if SaveManager != null and not bool(SaveManager.get_setting("ending_seen", false)):
+		SaveManager.set_setting("ending_seen", true, true)
 	_paused = false
 	_intro.visible = false
 	_menu.visible = false
@@ -550,6 +553,7 @@ func _start_mp_turn(dist_id: int, miss_idx: int) -> void:
 
 
 func _load_level(dist_id: int, miss_idx: int, show_intro: bool, background_only: bool = false) -> void:
+	_pending_ending_trigger = false
 	_dialogue.hide_dialogue()
 	_results.visible = false
 	_cam.stop_scripted_camera()
@@ -636,11 +640,6 @@ func _on_dialogue_page_changed(page_idx: int, is_outro: bool) -> void:
 		# Exact GameEngine.aa(): page 1 pans smoothly across the map to Flag 0!
 		if page_idx == 1 and not flags.is_empty() and flags[0] is Array:
 			_cam.start_pan_to(_tile_to_world_center(flags[0]), 3.0)
-		else:
-			_cam.start_pan_to(start_focus, 3.6)
-	elif _mm.mode in [MissionManager.Mode.SCORE_FLOW, MissionManager.Mode.CHALLENGE]:
-		if page_idx == 0 and not flags.is_empty() and flags[0] is Array:
-			_cam.start_pan_to(_tile_to_world_center(flags[0]), 2.6)
 		else:
 			_cam.start_pan_to(start_focus, 3.6)
 

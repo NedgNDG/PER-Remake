@@ -807,7 +807,8 @@ class PlaymanMenuCanvas extends Control:
 			if screen_name == "main":
 				var met := _main_menu_metrics()
 				var idx := int(floorf((mp.y - float(met["top_y"])) / float(met["row_h"])))
-				if idx >= 0 and idx < 8:
+				var cnt_m := int(met.get("count", 8))
+				if idx >= 0 and idx < cnt_m:
 					owner_menu.main_idx = idx
 		elif event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
@@ -1096,6 +1097,8 @@ func open_screen(screen_name: String, as_options_overlay: bool = false) -> void:
 						selected_mission = selectable[0]
 				elif screen_name == "multiplayer":
 					mp_row = clampi(mp_row, 0, mp_player_count + 1)
+				elif screen_name == "main":
+					main_idx = clampi(main_idx, 0, maxi(0, _main_menu_count() - 1))
 			mp_edit_idx = -1
 			_mp_name_edit = null
 			_clear_content()

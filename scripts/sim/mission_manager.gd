@@ -31,6 +31,7 @@ var mission_data: Dictionary = {}
 
 var rival_char_id: int = 2
 var time_limit_ms: int = 0
+var _sprint_mp_time_limit_ms: int = 0
 var target_score: int = 0
 var elapsed_ms: int = 0
 var rival_finished_ms: int = -1
@@ -54,10 +55,13 @@ func configure(dist_data: Dictionary, miss_idx: int, player: Node) -> void:
 	rival_finished_ms = -1
 	_pending_result = {}
 	is_multiplayer = false
+	if mode == Mode.SPRINT:
+		time_limit_ms = 0
 	_skip_course_tour_once = false
 
 	# Configure authentic time limits & score targets from z_a1_i (GameEngine.java:7495-7503, 10447-10515)
 	time_limit_ms = 0
+	_sprint_mp_time_limit_ms = 0
 	target_score = 0
 	var raw_rec: Array = district_data.get("raw_z_a1_i", [])
 	var param_idx := 13 + mission_index * 3
@@ -65,8 +69,9 @@ func configure(dist_data: Dictionary, miss_idx: int, player: Node) -> void:
 	var m_param_time := (m_param & 0x7FFFFFFF) if (m_param < -2) else 0
 	match mode:
 		Mode.SPRINT:
-			# GameEngine.java:10447 / 10839 uses rec[5] (flag_time_ms = 120000 ms)
-			time_limit_ms = int(raw_rec[5]) if raw_rec.size() > 5 else int(district_data.get("flag_time_ms", 120000))
+			# GameEngine.java:10447 / 10839: time limit (rec[5] = 120000 ms) applies ONLY in Multiplayer (G_z)!
+			_sprint_mp_time_limit_ms = int(raw_rec[5]) if raw_rec.size() > 5 else int(district_data.get("flag_time_ms", 120000))
+			time_limit_ms = 0
 		Mode.FLAG_HUNT:
 			# GameEngine.java:7499 / 10467 / 10848 uses aR = z_a1_i[d*28 + 13 + m*3] & 0x7FFFFFFF
 			time_limit_ms = m_param_time if m_param_time > 0 else int(district_data.get("flag_time_ms", 120000))
@@ -148,6 +153,8 @@ func start_mission(show_intro: bool = true) -> void:
 	rival_finished_ms = -1
 	_pending_result = {}
 	is_multiplayer = false
+	if mode == Mode.SPRINT:
+		time_limit_ms = 0
 	_skip_course_tour_once = false
 	if show_intro:
 		var pages := get_intro_pages()
@@ -162,6 +169,9 @@ func start_mp_turn_intro(player_name: String, player_char_id: int, allow_course_
 	elapsed_ms = 0
 	rival_finished_ms = -1
 	_pending_result = {}
+	is_multiplayer = true
+	if mode == Mode.SPRINT:
+		time_limit_ms = _sprint_mp_time_limit_ms
 	_skip_course_tour_once = not allow_course_tour
 	var txt := LocaleManager.tr_id(162, [player_name])
 	if time_limit_ms > 0:
@@ -313,9 +323,8 @@ func _complete_mission(won: bool, title_id: int, hint_id: int) -> void:
 
 		var all_done := SaveManager.are_all_missions_completed()
 		var ending_seen := bool(SaveManager.get_setting("ending_seen", false))
-		var is_last_mission := (district_id == AssetDb.get_district_count() - 1 and mission_index + 1 >= mcount)
-		trigger_ending = all_done and (not ending_seen or is_last_mission)
-		if all_done and not ending_seen:
+		trigger_ending = all_done and not ending_seen
+		if trigger_ending:
 			SaveManager.set_setting("ending_seen", true, true)
 
 	if won and not is_multiplayer:
@@ -374,9 +383,7 @@ func _all_flags_collected() -> bool:
 
 
 func get_active_target_world_pos(_player_pos: Vector2) -> Variant:
-	if mode == Mode.FLAG_HUNT:
-		return null
-	if mode == Mode.CHALLENGE and district_id in [8, 10, 11]:
+	if mode not in [Mode.SPRINT, Mode.SCORE_FLOW]:
 		return null
 	if _player == null:
 		return null

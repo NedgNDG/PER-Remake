@@ -50,6 +50,7 @@ func reset_defaults() -> void:
 		"ghost_enabled": true,
 		"show_intro": true,
 		"unlock_all": false,
+		"ending_seen": false,
 		"selected_character": 0,
 		"mp_player_count": 2,
 		"mp_players": [],

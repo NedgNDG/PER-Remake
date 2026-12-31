@@ -187,23 +187,23 @@ def main() -> int:
 
     ru["137"] = (
         "[color=yellow]Playman Extreme Running Remake (Плэймен Экстремальный Бег) [color=light]\n"
-        "Версия 1.0.0\n\n"
+        "Версия 1.0.1\n\n"
         "© 2007 RealNetworks, Inc. Все права защищены.\n"
         "Опубликовано RealNetworks, Inc.\n"
         "Разработано Mr.Goodliving Ltd.\n\n"
         "[color=yellow]Перевод на русский:[/color] Сергеев Максим ака Yoti.\n\n"
-        "[color=yellow]Godot 4.8 Remake (v1.0.0):[/color]\n"
+        "[color=yellow]Godot 4.8 Remake (v1.0.1):[/color]\n"
         "Кроссплатформенный ремейк (Windows, Android) на базе ресурсов v1.0.4 "
         "с внешними локализациями, 60–240 FPS интерполяцией и осовремененной физикой, "
         "сохраняющей все оригинальные маршруты."
     )
     en["137"] = (
         "[color=yellow]Playman Extreme Running Remake [color=light]\n"
-        "Version 1.0.0\n\n"
+        "Version 1.0.1\n\n"
         "© 2007 RealNetworks, Inc. All rights reserved.\n"
         "Published by RealNetworks, Inc.\n"
         "Developed by Mr.Goodliving Ltd.\n\n"
-        "[color=yellow]Godot 4.8 Remake (v1.0.0):[/color]\n"
+        "[color=yellow]Godot 4.8 Remake (v1.0.1):[/color]\n"
         "Cross-platform remake (Windows, Android) powered by v1.0.4 assets "
         "with external JSON locales, 60–240 FPS physics interpolation and modernized parkour "
         "physics that strictly preserve all original routes."

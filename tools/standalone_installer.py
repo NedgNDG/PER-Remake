@@ -494,7 +494,7 @@ def run_standalone_build(
 
 STRINGS: Dict[str, Dict[str, str]] = {
     "ru": {
-        "title": "Playman Extreme Running Remake — Установщик v1.0.0",
+        "title": "Playman Extreme Running Remake — Установщик v1.0.1",
         "header_title": "PLAYMAN EXTREME RUNNING REMAKE",
         "header_sub": "Автономный установщик • Godot, Android SDK и Java не требуются",
         "lang_btn": "EN",
@@ -521,7 +521,7 @@ STRINGS: Dict[str, Dict[str, str]] = {
         "msg_err_title": "Ошибка",
     },
     "en": {
-        "title": "Playman Extreme Running Remake — Installer v1.0.0",
+        "title": "Playman Extreme Running Remake — Installer v1.0.1",
         "header_title": "PLAYMAN EXTREME RUNNING REMAKE",
         "header_sub": "Standalone Installer • No Godot, Android SDK, or Java required",
         "lang_btn": "RU",

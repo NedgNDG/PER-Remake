@@ -442,10 +442,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             root_copy = REPO_ROOT / "PlaymanExtremeRunningRemake_Installer.exe"
             _copy_with_retry(final_exe, root_copy)
             print(f"Copied to: {root_copy}")
-        backup_copy = REPO_ROOT / "backups" / "v1.0.0_remake" / "PlaymanExtremeRunningRemake_Installer_v1.0.0.exe"
-        if backup_copy.parent.is_dir():
-            _copy_with_retry(final_exe, backup_copy)
-            print(f"Copied to: {backup_copy}")
     return 0
 
 

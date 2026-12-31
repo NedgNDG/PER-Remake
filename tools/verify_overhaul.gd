@@ -1072,6 +1072,109 @@ func _ready() -> void:
 			"Finishing ending returns to main menu with replay entry (count=%d)" % mroot_end._main_menu_count()
 		)
 
+		# 26. v1.0.1 Regression Tests
+		# 26a. Hover over item 8 ("Exit") highlights properly when 9 items ("Congratulations!") are shown
+		var met9 := mroot_end._canvas._main_menu_metrics()
+		var exit_hover := InputEventMouseMotion.new()
+		exit_hover.position = Vector2(120.0, float(met9["top_y"]) + 8.0 * float(met9["row_h"]) + float(met9["row_h"]) * 0.5)
+		mroot_end.main_idx = 0
+		mroot_end._canvas._gui_input(exit_hover)
+		_check(
+			mroot_end.main_idx == 8,
+			"Hovering Exit (item 8) with 9-item menu sets main_idx=8 (got %d)" % mroot_end.main_idx
+		)
+
+		# 26b. Ending cutscene must NOT re-trigger after ending_seen is already true (including D11M3 and D0M0)
+		for re_case in [[0, 0, "D0M0"], [11, 3, "D11M3"]]:
+			main_inst._start_gameplay(int(re_case[0]), int(re_case[1]), false)
+			await get_tree().process_frame
+			mm_node._complete_mission(true, 177, -1)
+			await get_tree().process_frame
+			var trig := bool(mm_node._pending_result.get("trigger_ending", true))
+			var pend := bool(main_inst._pending_ending_trigger)
+			main_inst._on_results_next()
+			await get_tree().process_frame
+			_check(
+				not trig and not pend and not main_inst._ending_active,
+				"Replaying %s after ending_seen=true does NOT re-trigger ending (trig=%s, pend=%s, active=%s)" % [str(re_case[2]), str(trig), str(pend), str(main_inst._ending_active)]
+			)
+
+		# 26c. Calling _start_ending_cutscene() directly on 45/45 save persists ending_seen=true
+		SaveManager.set_setting("ending_seen", false, false)
+		main_inst._start_ending_cutscene()
+		await get_tree().process_frame
+		var seen_direct := bool(SaveManager.get_setting("ending_seen", false))
+		eo.finish()
+		await get_tree().process_frame
+		main_inst._start_gameplay(11, 3, false)
+		await get_tree().process_frame
+		mm_node._complete_mission(true, 177, -1)
+		await get_tree().process_frame
+		_check(
+			seen_direct and not bool(mm_node._pending_result.get("trigger_ending", true)) and not bool(main_inst._pending_ending_trigger),
+			"Direct _start_ending_cutscene() persists ending_seen=true and prevents re-trigger on D11M3"
+		)
+
+		# 26d. Challenge (D2M0, D3M0, D5M0, D6M0) and Warmup (D0M0, D0M1): no off-screen arrow & no Challenge intro flag pan
+		for ch_case in [[2, 0, "D2M0"], [3, 0, "D3M0"], [5, 0, "D5M0"], [6, 0, "D6M0"]]:
+			var cd := int(ch_case[0]); var cm := int(ch_case[1]); var clbl := str(ch_case[2])
+			main_inst._start_gameplay(cd, cm, true)
+			await get_tree().process_frame
+			var tgt: Variant = mm_node.get_active_target_world_pos(Vector2.ZERO)
+			var flags_ch: Array = mm_node.mission_data.get("flags", [])
+			var f0_x := (float((flags_ch[0] as Array)[0]) * 32.0 + 16.0) if (not flags_ch.is_empty() and flags_ch[0] is Array) else -99999.0
+			var no_pan := (f0_x < -9000.0) or (absf(cam_node.target_pos.x - f0_x) > 40.0)
+			_check(
+				tgt == null and no_pan,
+				"Challenge %s has no off-screen arrow and no intro pan to Flag 0 (tgt=%s, cam_tx=%.1f, f0_x=%.1f)" % [clbl, str(tgt), cam_node.target_pos.x, f0_x]
+			)
+		for wu_case in [[0, 0, "D0M0"], [0, 1, "D0M1"]]:
+			main_inst._start_gameplay(int(wu_case[0]), int(wu_case[1]), false)
+			await get_tree().process_frame
+			_check(
+				mm_node.get_active_target_world_pos(Vector2.ZERO) == null,
+				"Warmup %s has no off-screen arrow" % str(wu_case[2])
+			)
+
+		# 26e. Single-player Sprint has NO time limit across all 12 districts; Multiplayer Sprint keeps rec[5] limit
+		var sp_sprint_ok := true
+		var sp_sprint_cnt := 0
+		for did_s in range(AssetDb.get_district_count()):
+			var dd_s := AssetDb.get_district(did_s)
+			var ms_s: Array = dd_s.get("missions", [])
+			for mi_s in range(ms_s.size()):
+				if int((ms_s[mi_s] as Dictionary).get("mode", -1)) == MissionManager.Mode.SPRINT:
+					sp_sprint_cnt += 1
+					mm_node.configure(dd_s, mi_s, r_p)
+					mm_node.start_mission(false)
+					if mm_node.time_limit_ms != 0:
+						sp_sprint_ok = false
+					mm_node.elapsed_ms = 300000
+					mm_node.tick_running(0.05)
+					if mm_node.phase != MissionManager.Phase.RUNNING:
+						sp_sprint_ok = false
+		_check(
+			sp_sprint_ok and sp_sprint_cnt == 12,
+			"All %d Single-Player Sprint missions have no time limit and stay RUNNING at 300s" % sp_sprint_cnt
+		)
+
+		var d0_mp := AssetDb.get_district(0)
+		var raw_d0: Array = d0_mp.get("raw_z_a1_i", [])
+		var exp_mp_lim := int(raw_d0[5]) if raw_d0.size() > 5 else 120000
+		mm_node.configure(d0_mp, 2, r_p) # D0M2 is Sprint
+		mm_node.start_mp_turn_intro("Player 1", 0, false)
+		mm_node.on_dialogue_finished(false)
+		var mp_lim_ok := (mm_node.time_limit_ms == exp_mp_lim and exp_mp_lim == 120000 and mm_node.phase == MissionManager.Phase.RUNNING)
+		mm_node.elapsed_ms = exp_mp_lim - 10
+		mm_node.tick_running(0.05)
+		_check(
+			mp_lim_ok
+			and mm_node.phase == MissionManager.Phase.RESULTS
+			and not bool(mm_node._pending_result.get("won", true))
+			and int(mm_node._pending_result.get("title_id", -1)) == 179,
+			"Multiplayer Sprint keeps %d ms limit and times out with title_id=179 (phase=%d, res=%s)" % [exp_mp_lim, mm_node.phase, str(mm_node._pending_result)]
+		)
+
 		# 25. Moves menu original i_a1_s/j_a1_s tables, crisp non-SubViewport preview, zero clipping & Android touch scroll
 		_check(AssetDb.i_a1_s.size() == 60 and AssetDb.j_a1_s.size() == 1852, "AssetDb loads i_a1_s (60) and j_a1_s (1852)")
 		var key_offsets := {2: 324, 6: 523, 7: 30, 13: 254, 14: 47, 15: 159, 16: 0, 17: 307}
